@@ -113,7 +113,7 @@ A language's folder holds only a placeholder README until its first project is a
 - **It reads only what it may.** Its build configuration, package metadata, fixtures, and tests follow [What a project may read](#what-a-project-may-read): nothing from another language's folder, and no Markdown outside its own folder, so its own README sits in its folder. If it really needs another project's files or shared Markdown, change `tools/ci/decide_jobs.py` and its tests to say so, in the same pull request.
 - **The language's CI job ran and passed** on the pull request, on every system in its matrix, with at least one test actually passing on each.
 - **The checks can fail.** Before merging, show once, in a throwaway commit or a draft pull request, that a failing test and a lint warning each turn the job red.
-- **Its ecosystem is added to `.github/dependabot.yml`**, so its dependencies get update proposals.
+- **Its ecosystem is added to `.github/dependabot.yml`**, with a weekly schedule and a group for minor and patch updates like the existing entries, so its dependencies get update proposals in one weekly pull request.
 
 ### What a project may read
 
