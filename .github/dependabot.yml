@@ -1,11 +1,16 @@
 # Dependabot for the template repository itself: the actions pinned in its own
-# workflow, its own test tools, and the locked tools every repository gets, which
-# then reach repositories through copier update. It opens ordinary pull requests and
-# never merges anything itself.
+# workflow, and its own test tools. It opens ordinary pull requests and never merges
+# anything itself.
 #
-# The actions pinned in template/.github/workflows/ci.yml aren't covered: Dependabot
-# reads workflows only from the root's .github/workflows. Update those pins by hand,
-# from the same releases Dependabot proposes for template.yml.
+# Two things here aren't covered, so they're updated by hand:
+# - The actions pinned in template/.github/workflows/ci.yml.jinja: Dependabot reads
+#   workflows only from the root's .github/workflows. Bump them in the same pull
+#   request as Dependabot's bump of template.yml, to the same release.
+# - template/tools/uv.lock, the locked tools every repository gets: its project file
+#   is template/tools/pyproject.toml.jinja, which Dependabot doesn't recognize, so it
+#   can't update the lockfile. Each generated repository's own Dependabot keeps its
+#   copy current. To update the template's, run uv lock --upgrade in the tools/ of
+#   a generated copy, check it there, and copy the lockfile back.
 
 version: 2
 
@@ -19,13 +24,6 @@ updates:
 
   - package-ecosystem: uv
     directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: build
-
-  - package-ecosystem: uv
-    directory: /template/tools
     schedule:
       interval: weekly
     commit-message:
