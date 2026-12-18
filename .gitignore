@@ -1,0 +1,23 @@
+# The template's own development environment and the caches its tools write. The
+# files repositories get have their own .gitignore, in template/.
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Local scratch space that must never be committed.
+.local/
+
+# Local environment files and assistant settings, which can hold credentials or
+# paths.
+.env
+.env.*
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Operating system clutter.
+.DS_Store
+Thumbs.db
+desktop.ini

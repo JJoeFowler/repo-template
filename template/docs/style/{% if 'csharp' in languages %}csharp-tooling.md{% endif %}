@@ -1,0 +1,120 @@
+# C# tooling
+
+This page explains how the C# tools fit together: which file owns which decision, which ReSharper options to set, how code cleanup works, and how to keep the documentation in step with the configuration. The rules themselves are in [csharp.md](csharp.md); every setting is documented one by one in the [settings guide](csharp/settings/SettingsGuide.md).
+
+The three things that matter most:
+
+- **Each decision lives in exactly one file.** Formatting, naming, syntax and every analyzer severity are in `.editorconfig`; member order and the cleanup profile are in `Team.DotSettings`; StyleCop's own options are in `stylecop.json`. Nothing is set in two places.
+- **Cleanup must be stable.** Running it twice in a row must change nothing the second time, and member moves get reviewed in the diff.
+- **The settings guide changes with the configuration.** Any change to `.editorconfig`, `Team.DotSettings` or `stylecop.json` updates the guide in the same commit.
+
+These follow .NET and JetBrains best practice, with the maintainer's house rules from [csharp.md](csharp.md) taking precedence where they differ.
+
+## Who owns what
+
+| File | Owns | Doesn't own |
+| --- | --- | --- |
+| `.editorconfig` | Indentation, line length, line endings and encoding; every formatting and syntax preference ReSharper and Roslyn read from EditorConfig; naming rules; one explicit `dotnet_diagnostic.<rule>.severity` row for every analyzer rule, `warning` or `none`, and a reason beside every `none`. | Member order and cleanup steps, which EditorConfig can't express. |
+| `eng/CodeStyle/Team.DotSettings` | The member layout (including the types that keep their declared order), the `Conservative Layout` cleanup profile, and two ReSharper switches: StyleCop support off, status-bar indicator on. | Any formatting or syntax value; those stay in `.editorconfig` so there's one source. |
+| `stylecop.json` | StyleCop.Analyzers' own settings: every element, private ones included, needs documentation; `using` directives go outside the namespace, `System` first, with a blank line between groups; members are ordered by kind, then access, then constant, static and readonly. | Severities, which are in `.editorconfig`. |
+
+Why one explicit row per analyzer rule: a package update can change a rule's default severity, and an explicit row means the policy can't change silently. Why a reason beside every `none`: a rule that's off with no explanation looks like an oversight, and the next person turns it back on or copies the omission. The [diagnostic inventory](csharp/settings/AnalyzerDiagnosticGuide.md) lists every row and reason.
+
+`stylecop.json` doesn't set a company name. File headers aren't required (SA1633 is off), so nothing needs one; if a file has a header anyway, SA1641 compares its company attribute against StyleCop's placeholder default.
+
+## Analyzers
+
+The analyzer packages are development-only: they run at build time and ship nothing with the product. The template references StyleCop.Analyzers, Roslynator.Formatting.Analyzers (for the line-length rule, RCS0056) and SonarAnalyzer.CSharp, alongside the .NET SDK's own analyzers.
+
+SonarAnalyzer.CSharp is kept by the maintainer's decision. It's under Sonar's source-available license rather than an OSI-approved one, so it's an explicit exception to the template's license rule for development tools. That license includes a clause about AI tools that use the analyzer's output, which the maintainer has reviewed. MIT-licensed analyzers that could sit alongside it later, if a project wants them: Meziantou.Analyzer, Microsoft.VisualStudio.Threading.Analyzers, IDisposableAnalyzers, and NSubstitute.Analyzers.CSharp for test projects. None is referenced yet.
+
+## ReSharper options to set
+
+Most of these are personal IDE options, so set them once on your machine. The settings guide's [Additional-Controls page](csharp/settings/Additional-Controls.md) explains each with examples.
+
+- **Read code style from `.editorconfig` files: on.** It's the shared source for formatting.
+- **Read code style from StyleCop files: off** (stored in `Team.DotSettings`). StyleCop.Analyzers still runs at build time; this only stops ReSharper's formatter taking settings from StyleCop, which can override `.editorconfig` and make an edit there look ineffective.
+- **Read code style from `.clang-format` files: off.** A Clang-format file would outrank `.editorconfig`.
+- **Auto-detect indent size and style: off,** so formatting is deterministic.
+- **Status-bar indicator for active configuration files: on** (stored in `Team.DotSettings`). File Formatting Info then shows which file supplied each value.
+
+### Registering the team settings file
+
+ReSharper doesn't read `eng/CodeStyle/Team.DotSettings` on its own. The solution's own team-shared settings file, `<solution>.sln.DotSettings` next to the `.sln`, registers it as a child layer, and both files are committed.
+
+Create the registration from the IDE rather than writing it by hand, because ReSharper stores the layer under a generated identifier:
+
+1. Open the solution and choose **ReSharper → Manage Options**.
+2. Select the **Solution "<name>" team-shared** layer.
+3. Use **Add Layer → Open Settings File**, choose `eng/CodeStyle/Team.DotSettings`, and save. ReSharper records the file by a path relative to the solution.
+4. Commit the changed `<solution>.sln.DotSettings`.
+
+To change the layout or cleanup profile later, open **Manage Options**, expand the team-shared layer, select the `Team.DotSettings` child, edit, and save to that child, never to your personal `.DotSettings.user` file. In Rider, the equivalent is **Settings → Manage Layers**. If the child layer doesn't appear, reload the solution and check the file's path.
+
+Settings that `.editorconfig` controls can't be overridden from a DotSettings layer, by design.
+
+## Member order
+
+Members are ordered to match StyleCop's ordering rules, and cleanup produces that order automatically, so nobody fixes ordering warnings by hand:
+
+1. Fields and constants, by access; within each, constants first, static before instance, readonly before mutable.
+2. Constructors, finalizers, delegates, events, enums and nested interfaces.
+3. Properties, then indexers.
+4. Conversion operators, then other operators.
+5. Methods: public static, then public instance methods implementing an interface, then other public instance methods, then the rest.
+6. Nested structs, then nested classes.
+
+Types whose declaration order can be observable keep it: structs, and types marked `[NoReorder]`, `[StructLayout]`, `[Serializable]`, `[XmlType]`, `[XmlRoot]`, `[DataContract]`, `[CollectionDataContract]` or `[JsonConverter]`. If another type's order matters, mark it `[NoReorder]`. The [DotSettings guide](csharp/settings/DotSettings.md) has a before-and-after example.
+
+## Code cleanup
+
+The `Conservative Layout` profile runs only steps whose effect is understood: reformatting, member reordering, modifier sorting, `var` preferences, and `using` optimization. Steps that could rewrite XML documentation, shorten names, change access modifiers or remove code are off. The [DotSettings guide](csharp/settings/DotSettings.md#cleanup-profile) lists every step and why.
+
+### Running it
+
+In the IDE, run **Code Cleanup** with the `Conservative Layout` profile; it's also the silent-cleanup profile. From the command line, use JetBrains' CleanupCode tool (the `jb cleanupcode` command from the `JetBrains.ReSharper.GlobalTools` .NET tool) on the whole solution, so it can resolve project references, with:
+
+- `--profile="Conservative Layout"`,
+- `--settings` pointing at `eng/CodeStyle/Team.DotSettings`, so the result doesn't depend on anyone's personal settings, and
+- `--include` or `--exclude` patterns to limit which files it touches.
+
+Check the exact options against the CleanupCode documentation for the version you install.
+
+### Reviewing the result
+
+- **Run it twice.** The second run must change nothing. If it does, the settings disagree with each other, and that's a defect to fix in the configuration.
+- **Review every member move**, especially in types that are serialized, depend on static initialization order, or hash their declared members. A clean trial on sample code doesn't prove every move is safe.
+- **Review import changes.** Removing a `using` can break code that relied on it for an alias or extension methods.
+- **Check that documentation is untouched.** XML documentation reformatting is off; if documentation changed, something is misconfigured.
+
+In CI, cleanup is a check, not a fix: it runs on a clean checkout and fails if it would change any tracked file.
+
+## Line length
+
+C# lines are at most 150 characters (`max_line_length = 150` in `.editorconfig`, a house rule explained in [csharp.md](csharp.md#formatting-and-layout)). ReSharper reads that key and wraps code to fit; no ReSharper-specific width key is set, so there's one source. Roslynator's RCS0056 rule (from Roslynator.Formatting.Analyzers) reports any line still over the limit, such as a long string, and the build treats warnings as errors, so there are no length exceptions.
+
+## Numeric literals
+
+The tools accept both `long count = 0;` and `var count = 0L;`. Prefer the first: a type in a suffix is easy to miss. No setting enforces this, so it's checked in review.
+
+## Keeping the settings guide in step
+
+**Any change to `.editorconfig`, `Team.DotSettings` or `stylecop.json` updates the settings guide in the same commit.** The guide is only useful if it describes the configuration as it is.
+
+The parts of the guide that are facts copied from `.editorconfig` are generated. From the repository root:
+
+```
+python tools/settings-guide/sync_settings_guide.py
+```
+
+That rewrites every "Current template value" line in the setting catalogs, the state column of the inspection-severity table, and the whole [analyzer diagnostic inventory](csharp/settings/AnalyzerDiagnosticGuide.md). It needs only Python's standard library.
+
+Then update by hand what the tool can't know: the recommendation and reason for any setting you changed, and the [DotSettings guide](csharp/settings/DotSettings.md) if you changed the member layout or cleanup profile.
+
+To check without changing anything:
+
+```
+python tools/settings-guide/sync_settings_guide.py --check
+```
+
+It lists each out-of-date file and exits with status 1, or exits 0 when everything matches. It's suitable as a CI step.

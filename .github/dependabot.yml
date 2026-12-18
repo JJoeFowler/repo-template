@@ -1,0 +1,32 @@
+# Dependabot for the template repository itself: the actions pinned in its own
+# workflow, its own test tools, and the locked tools every repository gets, which
+# then reach repositories through copier update. It opens ordinary pull requests and
+# never merges anything itself.
+#
+# The actions pinned in template/.github/workflows/ci.yml aren't covered: Dependabot
+# reads workflows only from the root's .github/workflows. Update those pins by hand,
+# from the same releases Dependabot proposes for template.yml.
+
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: uv
+    directory: /template/tools
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build

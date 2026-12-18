@@ -1,0 +1,145 @@
+# The template's own checks, on Linux and Windows, on every pull request into
+# main, every push to main, and on demand. They generate a repository of each kind
+# with Copier, check that it is complete and passes its own Markdown checks, and
+# check that `copier update` brings a later release's changes in without losing a
+# repository's own; and they run the checks of the tools every repository gets.
+#
+# This workflow is the template's own, at the repository root, and never reaches a
+# repository made from the template: those get
+# template/.github/workflows/ci.yml.jinja. Like that workflow, every action is
+# pinned to a full commit SHA, the job can only read the repository, and checkouts
+# leave no credentials behind. The job name is what the ruleset requires, so it
+# must stay stable.
+
+name: Template
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: checks on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the template
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: template-repository
+          persist-credentials: false
+
+      - name: Check out unwrap-markdown (python-text-tools v0.2.0)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JJoeFowler/python-text-tools
+          # The same commit the generated repositories' CI pins.
+          ref: 39a89044349b92ba962331c81e05d97fecdb14b9 # v0.2.0
+          path: python-text-tools
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install the template's locked development tools
+        working-directory: template-repository
+        run: uv sync --locked
+      - name: Check formatting
+        working-directory: template-repository
+        run: uv run --locked ruff format --check .
+      - name: Lint
+        working-directory: template-repository
+        run: uv run --locked ruff check .
+      - name: Check types
+        working-directory: template-repository
+        run: uv run --locked mypy
+      - name: Generate repositories and test updates
+        working-directory: template-repository
+        env:
+          # Lets the unwrap test run instead of being skipped.
+          UNWRAP_MARKDOWN: ${{ github.workspace }}/python-text-tools/unwrap-markdown/src/unwrap_markdown.py
+          # The tests commit in temporary repositories; give Git an identity there.
+          GIT_AUTHOR_NAME: Template Tests
+          GIT_AUTHOR_EMAIL: tests@example.com
+          GIT_COMMITTER_NAME: Template Tests
+          GIT_COMMITTER_EMAIL: tests@example.com
+        run: uv run --locked pytest
+
+      # The tools' configuration is itself a template, so their checks run in a
+      # repository generated with every language, which has every tool, exactly as a
+      # repository gets them.
+      - name: Check the repository tools every repository gets
+        working-directory: template-repository
+        run: |
+          uv run --locked copier copy --defaults --vcs-ref HEAD \
+            --data project_name=tools-check \
+            --data 'project_description=Checks the repository tools.' \
+            --data copyright_year=2026 \
+            --data 'languages=["python", "typescript", "csharp", "powershell"]' \
+            . "$RUNNER_TEMP/generated"
+          cd "$RUNNER_TEMP/generated/tools"
+          uv sync --locked
+          uv run --locked ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked mypy .
+          uv run --locked pytest
+
+  # The template is checked out and rendered on Windows too: a path Windows can't
+  # create, or a rendering difference there, would break the template for every
+  # Windows user. unwrap-markdown's own test runs on Linux only.
+  windows:
+    name: checks on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: template-repository
+    steps:
+      - name: Check out the template
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: template-repository
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install the template's locked development tools
+        run: uv sync --locked
+      - name: Generate repositories and test updates
+        env:
+          GIT_AUTHOR_NAME: Template Tests
+          GIT_AUTHOR_EMAIL: tests@example.com
+          GIT_COMMITTER_NAME: Template Tests
+          GIT_COMMITTER_EMAIL: tests@example.com
+        run: uv run --locked pytest
+
+  # The one check the ruleset requires; its name must stay stable.
+  all-checks:
+    name: all checks
+    needs: [linux, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless both platforms passed
+        env:
+          JOB_RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $JOB_RESULTS"
+          for job_result in $JOB_RESULTS; do
+            if [ "$job_result" != success ]; then
+              echo "::error::A job ended with '$job_result'; see its log above."
+              exit 1
+            fi
+          done

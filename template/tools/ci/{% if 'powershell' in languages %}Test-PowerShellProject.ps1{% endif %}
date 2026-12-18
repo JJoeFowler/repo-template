@@ -1,0 +1,111 @@
+<#
+.SYNOPSIS
+Runs the checks CI runs on the PowerShell project: PSScriptAnalyzer, then Pester.
+
+.DESCRIPTION
+CI's PowerShell job runs this script, and so does anyone checking a change locally, so
+the two can't disagree. It lints everything in powershell/ with PSScriptAnalyzer, using
+powershell/PSScriptAnalyzerSettings.psd1, and runs the Pester tests in powershell/tests.
+
+It fails, by throwing, on:
+
+- any PSScriptAnalyzer diagnostic, whatever its severity. The script collects and reports
+  every diagnostic itself, so the result doesn't depend on Invoke-ScriptAnalyzer's
+  -EnableExit behavior.
+- any failed Pester test.
+- a Pester run in which no test passes, such as one that finds no tests or skips them
+  all, which Pester itself reports as a pass.
+
+Both modules are used at exact versions, imported by version, because a machine or a
+CI runner can have other versions installed. Changing a version here is a reviewed
+change, like any other dependency.
+
+The script is written for PowerShell 7.2 or later and Windows PowerShell 5.1. It runs
+the checks from powershell/, whatever folder it's started from, so a test that reads a
+relative path behaves the same locally and in CI. Run it in a fresh session, so a
+different version of a module already loaded can't get in the way.
+
+.PARAMETER InstallModules
+Installs the pinned versions of PSScriptAnalyzer and Pester from the PowerShell Gallery
+for the current user before running. CI passes this; locally, pass it the first time.
+-SkipPublisherCheck is used for Pester only: Windows ships an old Pester signed by a
+different certificate, and without it Install-Module refuses to install a newer version
+beside it. On Windows PowerShell 5.1, the PowerShell Gallery may first need the NuGet
+provider and TLS 1.2; see Microsoft's "Bootstrap the NuGet provider" page.
+
+.EXAMPLE
+pwsh -NoProfile -File ./tools/ci/Test-PowerShellProject.ps1 -InstallModules
+
+Installs the two modules, then lints and tests the project, from the repository root in
+PowerShell 7. In Windows PowerShell 5.1, use powershell.exe in place of pwsh.
+
+.EXAMPLE
+pwsh -NoProfile -File ./tools/ci/Test-PowerShellProject.ps1
+
+Lints and tests the project with the modules already installed.
+#>
+[CmdletBinding()]
+param(
+    [switch] $InstallModules
+)
+
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+
+# The versions CI uses. Both are development-only tools. Dependabot can't update
+# PowerShell Gallery modules, so these are raised by hand, in a pull request of their
+# own, after reading each module's release notes.
+$scriptAnalyzerVersion = '1.24.0'
+$pesterVersion = '5.7.1'
+
+$repositoryRoot = (Resolve-Path -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath '../..')).Path
+$projectFolder = Join-Path -Path $repositoryRoot -ChildPath 'powershell'
+$settingsPath = Join-Path -Path $projectFolder -ChildPath 'PSScriptAnalyzerSettings.psd1'
+$testsFolder = Join-Path -Path $projectFolder -ChildPath 'tests'
+
+if ($InstallModules) {
+    $installParameters = @{
+        Repository = 'PSGallery'
+        Scope = 'CurrentUser'
+        Force = $true
+    }
+    Install-Module -Name PSScriptAnalyzer -RequiredVersion $scriptAnalyzerVersion @installParameters
+    Install-Module -Name Pester -RequiredVersion $pesterVersion -SkipPublisherCheck @installParameters
+}
+
+Import-Module -Name PSScriptAnalyzer -RequiredVersion $scriptAnalyzerVersion
+Import-Module -Name Pester -RequiredVersion $pesterVersion
+
+# Run from the project folder, so relative paths in tests mean the same everywhere.
+Push-Location -LiteralPath $projectFolder
+try {
+    # Lint. Every diagnostic is shown before failing, so one run reports them all.
+    $diagnostics = @(Invoke-ScriptAnalyzer -Path $projectFolder -Recurse -Settings $settingsPath)
+    if ($diagnostics.Count -gt 0) {
+        $report = $diagnostics |
+            Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap |
+            Out-String -Width 200
+        Write-Information -MessageData $report -InformationAction Continue
+        throw "PSScriptAnalyzer reported $($diagnostics.Count) diagnostic(s) in powershell/; fix each one."
+    }
+    Write-Information -MessageData 'PSScriptAnalyzer: no diagnostics.' -InformationAction Continue
+
+    # Test. PassThru returns the result object, so the counts can be checked here.
+    $configuration = New-PesterConfiguration
+    $configuration.Run.Path = $testsFolder
+    $configuration.Run.PassThru = $true
+    $configuration.Output.Verbosity = 'Detailed'
+    $result = Invoke-Pester -Configuration $configuration
+    if ($result.FailedCount -gt 0 -or $result.Result -ne 'Passed') {
+        throw "Pester did not pass: $($result.FailedCount) failed test(s)."
+    }
+    if ($result.TotalCount -eq 0) {
+        throw 'Pester found no tests in powershell/tests; a project needs at least one.'
+    }
+    if ($result.PassedCount -eq 0) {
+        throw 'Pester ran no passing test; at least one real test must pass.'
+    }
+}
+finally {
+    Pop-Location
+}

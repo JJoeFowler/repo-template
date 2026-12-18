@@ -1,0 +1,30 @@
+# Dependabot proposes updates to pinned versions as ordinary pull requests, which go
+# through the same review and checks as any other change; it never merges anything
+# itself. See "Supply-chain rules for the workflows" in the commit message guide.
+{% if 'python' in languages or 'typescript' in languages or 'csharp' in languages %}#
+# When a language's project is added, add its ecosystem here in the same pull
+# request, with the language's folder as the directory:
+{% if 'python' in languages %}#   - "uv" for python/
+{% endif %}{% if 'typescript' in languages %}#   - "npm" for typescript/
+{% endif %}{% if 'csharp' in languages %}#   - "nuget" for csharp/
+{% endif %}# Dependabot fails on a directory that doesn't exist, so only folders that hold a
+# project are listed.
+{% endif %}
+version: 2
+
+updates:
+  # The SHA-pinned actions in .github/workflows/.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+
+  # The repository tools' locked development dependencies, in tools/uv.lock.
+  - package-ecosystem: uv
+    directory: /tools
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build

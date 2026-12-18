@@ -1,0 +1,151 @@
+# C# style
+
+This file holds the rules that apply only to C#. The rules that apply in every language, such as how to write documentation, choose names, and structure tests, are in [STYLE.md](../../STYLE.md), and aren't repeated here.
+
+**These are the maintainer's house rules.** They start from .NET's best practices, the [.NET coding conventions](https://learn.microsoft.com/dotnet/csharp/fundamentals/coding-style/coding-conventions), the [framework design guidelines](https://learn.microsoft.com/dotnet/standard/design-guidelines/), and the .NET analyzers, and add the maintainer's own judgment where years of C# work have shown that something else works better. Where the two differ, **the rules in this file take precedence over general .NET convention**, and each such difference is marked with its reason. Every rule here is required, and checked in review.
+
+## Tool configuration
+
+The C# rules are enforced by tool configuration as well as by review: an `.editorconfig` with the C# formatting, naming, and analyzer settings, a ReSharper and Rider team settings file (`eng/CodeStyle/Team.DotSettings`) for member layout and code cleanup, and `stylecop.json` for StyleCop's own options. [C# tooling](csharp-tooling.md) explains which file owns what, how to register the team settings file, and how to run cleanup. The [settings guide](csharp/settings/SettingsGuide.md) documents every setting one by one, with its current template value, and the [diagnostic inventory](csharp/settings/AnalyzerDiagnosticGuide.md) lists every analyzer severity with its reason.
+
+SonarAnalyzer.CSharp is one of the analyzers, kept by the maintainer's decision as a development-only tool under its source-available license; that license has a clause about AI tools, which the maintainer has reviewed.
+
+**The written rules and the tool configuration must agree.** Where they conflict, that's a defect to resolve in one place or the other, not a choice to make file by file. Never turn off a rule or change a formatting setting to avoid fixing the code.
+
+## Formatting and layout
+
+- **Lines are at most 150 characters**, for code and comments alike. *House rule:* .NET has no single standard width, and 120 is a common choice; real C# signatures and calls are long, and 150 keeps them readable on one line without wasted vertical space. Use the width naturally: don't wrap early, and don't pad lines out to it.
+- **Keep a signature or call on one line when it fits.** When it doesn't, use simple continuation wrapping rather than one argument per line, unless the arguments are complex enough to need it. Prefer a well-named local variable to a deeply nested argument expression. A LINQ query may span several lines when that's clearer.
+- **Four spaces per indentation level**, never tabs.
+- **Blank lines separate logical steps.** Never put a blank line between a closing brace and the `else`, `catch`, or `finally` that follows it.
+- **Expression bodies stay on one line** for short methods, properties, indexers, and accessors. Constructors use block bodies.
+- **No `#region` or `#endregion`**, including regions inherited from copied code. *House rule:* regions hide code rather than organizing it; organize with focused types, named helpers, folders, and comments instead.
+
+## Files and namespaces
+
+- **Use file-scoped namespaces** (`namespace Company.Product.Feature;`), never namespace blocks.
+- **The namespace is the project's root namespace plus the file's folder path within the project.** The physical folders above the project, such as `src`, don't become part of it.
+- **One namespace per file, and normally one top-level type per file**, named after the type.
+- **Organize new code into folders by responsibility**, such as `Contracts`, `Diagnostics`, or `Logging`, rather than piling files at the project root. Create only the folders the code needs.
+- **Before changing a namespace, find everything that depends on the old full type name**: imports, reflection, configuration that names types as strings, serializer type metadata, and message contracts whose identity comes from the type name. A namespace change must never silently change what goes over the wire.
+
+## Naming
+
+Naming follows the [.NET naming guidelines](https://learn.microsoft.com/dotnet/standard/design-guidelines/naming-guidelines), plus STYLE.md's rules on full, specific names:
+
+| What | Style | Example |
+|------|-------|---------|
+| Types, methods, properties, events, constants | `PascalCase` | `OrderRepository`, `MaximumBatchSize` |
+| Interfaces | `I` + `PascalCase` | `IOrderReader` |
+| Parameters and local variables | `camelCase` | `customerIdentifier` |
+| Private properties | `PascalCase` | `Connection` |
+| Asynchronous methods | an `Async` suffix | `LoadOrdersAsync` |
+
+- **Name a caught exception after its full type in camelCase:** `catch (SqlException sqlException)`, `catch (InvalidOperationException invalidOperationException)`, never `ex` or `e`.
+- **No underscore prefixes.** Private state is normally a property (see [Properties, not fields](#properties-not-fields)), so the underscore convention for private fields doesn't arise.
+
+## Modern C# forms
+
+Use the language version the project targets, and its current forms where they're supported and mean the same thing:
+
+- **`var` wherever the type is evident or inferred**, and an explicit type where C# requires one, such as a `null` initializer, or a `foreach` over a non-generic collection where the element type matters.
+- **Spell out numeric types that a suffix would hide.** *House rule:* write `long totalBytes = 0;` or `float scaleFactor = 0;` rather than `var totalBytes = 0L;`, because a one-letter suffix is easy to miss. `var count = 0;` for an `int`, and ordinary `double` inference, are fine.
+- **Target-typed `new()`** where the type is already stated: `List<Order> pendingOrders = new();` or a field initializer.
+- **Object initializers** for straightforward setup, and **collection expressions** (`[]`, `[first, second]`) wherever the target type supports them.
+- **Records** for immutable data with value equality, **pattern matching and switch expressions** where they're clearer than `if` chains.
+- **Nullable reference types are on** in every project, and warnings about them are fixed, not suppressed.
+- **String interpolation** rather than `string.Format` or `StringBuilder.AppendFormat`, unless a real requirement needs the other form; see [Logging](#logging) for log messages.
+
+## Properties, not fields
+
+*House rule:* **use properties whenever they can do the job, and keep a field only where field semantics are required.** Fields are the .NET default for private state; properties keep all state in one form, make later changes to access simpler, and read the same whether public or private.
+
+- **A dependency set once by the constructor is a get-only property**: `private IOrderReader OrderReader { get; }`.
+- **State that changes is a property with a private setter.**
+- **Static reference data is a static get-only property.**
+- **Constants stay `const`.**
+- **Keep a field only when it's technically required**: `ref` or `out` access, `Interlocked` or `Volatile` operations, in-place changes to a struct, `[ThreadStatic]`, or storage a serializer or API contract requires. Each remaining field has a comment saying which of these applies.
+
+## Member order
+
+Members appear in a fixed order, so every file reads the same way. The ReSharper settings file enforces it:
+
+1. **Fields**, grouped by accessibility; constants before other fields, static before instance, and read-only before mutable.
+2. **Constructors and finalizers.**
+3. **Delegates, events, enums, and nested interfaces.**
+4. **Properties and indexers.**
+5. **Conversion operators and operators.**
+6. **Methods**: public static first, then public instance methods that implement an interface, then other public instance methods, then the rest by accessibility. An explicit interface implementation stays with its kind of member.
+7. **Nested structs and classes.**
+
+Where initialization order matters, such as static fields that depend on each other, keep the order that's correct and say why in a comment.
+
+## XML documentation
+
+Every type and member has XML documentation: classes, nested types, constructors, constants, fields, properties, interface members, and private helpers. It meets STYLE.md's [implementation test](../../STYLE.md#documentation-is-a-specification): `<summary>` and `<remarks>` alone carry the full contract, and the tags support it.
+
+- **`<summary>`, `<remarks>`, and `<para>` are always multiline**, with their content indented four spaces beneath the opening tag, and nested `<para>` content indented four more. Use `<remarks>`, never `<remark>`.
+- **`<param>`, `<typeparam>`, `<returns>`, `<value>`, and `<exception>` stay on one line** when they fit within the 150-character limit, and wrap readably when they don't.
+- **Document every parameter, type parameter, return value, and exception** that's part of the contract.
+- **A property's summary says what its value means**, how getting and setting behave, and anything else a caller relies on. A separate `<value>` tag is optional when it adds something.
+- **A constant's or property's documentation includes its units, valid and default values, who owns it, whether it can change, and why it has this value.**
+- **Explain third-party behavior the member relies on**, such as what a database error number means for this operation or how a messaging library names a message type.
+- **For a stub**, document the intended behavior, and say plainly what it does now: that it's not yet implemented, and the exact exception or result it produces.
+
+```csharp
+/// <summary>
+///     Loads the orders one customer placed within a time window, oldest first.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The window includes its start and excludes its end, both in UTC, so consecutive windows never return the same order twice.
+///     </para>
+///     <para>
+///         Orders placed at the same instant keep the order the database stored them in, because callers reconcile them in that sequence.
+///     </para>
+/// </remarks>
+/// <param name="customerIdentifier">The customer whose orders are wanted; must not be empty.</param>
+/// <exception cref="ArgumentException">Thrown when <paramref name="customerIdentifier"/> is empty.</exception>
+```
+
+## Errors
+
+- **Throw the most specific built-in exception that fits**, or a custom one when callers need to tell the failure apart. Use guard helpers such as `ArgumentNullException.ThrowIfNull(parameter)`.
+- **Re-throw with `throw;`**, never `throw caughtException;`, so the original stack trace is kept. When wrapping, pass the original as the inner exception.
+- **Catch only what you handle**, and use exception filters (`catch (SqlException sqlException) when (...)`) to keep the condition with the catch.
+- **Keep the original exception's type and identity** where callers or diagnostics rely on them.
+
+## Asynchronous code and resources
+
+- **Asynchronous all the way down:** never block on a task with `.Result` or `.Wait()`, and never write `async void` except for event handlers.
+- **Take a `CancellationToken` as the last parameter** of anything long-running, and pass it on.
+- **Document ownership.** Say who creates and who disposes every `IDisposable` or `IAsyncDisposable`, and use `using` declarations where the method owns it. Don't dispose something the method borrowed.
+- **Use `TimeProvider`** rather than `DateTime.UtcNow` wherever time affects behavior, so tests can control it.
+
+## Logging
+
+- **Keep log text, levels, and structured fields stable.** Dashboards, parsers, and alerts depend on them; changing a field's name or format is a contract change, not a tidy-up.
+- **Guard expensive log messages** so a disabled level costs nothing.
+- **Log messages are interpolated or templated by a decision made once per codebase**, and recorded in its README. .NET's analyzers recommend message templates, which keep values as separate structured fields; interpolation is simpler to read. Whichever the codebase uses, machine-read fields keep their documented format.
+
+## Tests
+
+The rules for what a test checks and how it's documented are in [STYLE.md](../../STYLE.md#tests). In C#:
+
+- **Tests use xUnit v3**, with **AwesomeAssertions** for assertions and **NSubstitute** for substitutes. These are development-only tools, so their licenses (Apache 2.0 for xUnit and AwesomeAssertions, BSD for NSubstitute) meet the [license rules](../../CONTRIBUTING.md#licenses).
+- **Name test methods `MethodName_WhenSpecificCondition_ShouldExpectedResult`**, naming the actual condition, never `WhenInputIsValid`.
+- **Every test class, method, fixture, helper, and data provider has XML documentation** that meets the same standard as production code, explaining Arrange, Act, and Assert in plain language for someone new to the system.
+- **In the method body, use `// Arrange:`, `// Act:`, and `// Assert:` comments** with complete, scenario-specific sentences, as STYLE.md describes.
+- **Use `[Fact]` for one scenario, and `[Theory]` when only the inputs and expected outcomes vary.** Use `[InlineData]` for simple values, and typed `[MemberData]`, `[ClassData]`, or `TheoryData<...>` for complex values, decimals, or reusable cases. Every case must be identifiable in the results.
+- **An exception test may capture the call as an `Action` or `Func<Task>`** in Act, and run it once through the exception assertion. `Throw` and `ThrowAsync` accept derived types; use the exact-type assertion when the contract names the type.
+- **Test a type's own `Equals`** rather than bypassing it with structural comparison. `BeEquivalentTo` ignores order by default; use strict ordering where order is part of the contract.
+- **Control time with `FakeTimeProvider`**, and synchronize with signals, never sleeps.
+- **Isolate process-wide state**, such as a static logger, console output, or global serializer settings: identify every test that touches it, put them in a collection that doesn't run in parallel, and restore what can be restored. Replacing a global logger doesn't rebind a logger a type has already captured.
+- **Async tests return `Task` and await their work.**
+- **Measure coverage with branches** to find gaps, as STYLE.md describes, not to reach a percentage.
+
+## Projects and packages
+
+- **Manage package versions centrally**, with `Directory.Packages.props`; a project doesn't set its own versions except through a reviewed, explained override.
+- **Treat warnings as errors in CI**, and fix each at its source; a `#pragma warning disable` is narrow, names the exact rule, and says why.
+- **Shared libraries don't depend on hosts**, and references never form a cycle.

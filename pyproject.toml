@@ -1,0 +1,53 @@
+# The template's own development environment: the tests that generate repositories
+# from it with Copier, and the tools that check those tests. Nothing here is copied
+# into the repositories the template makes; their tools have their own environment,
+# in template/tools/.
+
+[project]
+name = "repository-template"
+version = "0"
+description = "Tests for the maintainer's Copier repository template."
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "copier>=9.4",
+    "markdown-it-py>=4.4.0",
+    "mypy>=1.15",
+    "pytest>=8.3",
+    "pyyaml>=6",
+    "ruff>=0.11",
+    "types-pyyaml>=6",
+]
+
+[tool.uv]
+# Not a package: uv installs the development tools and nothing else.
+package = false
+
+[tool.ruff]
+# The generated repositories' tools have their own configuration, in
+# template/tools/pyproject.toml.jinja, and are checked in a generated repository.
+extend-exclude = ["template"]
+
+[tool.ruff.lint]
+# The rule families template/docs/style/python.md requires of every package.
+select = [
+    "E", "W", "F", "I", "N", "D", "UP", "B", "RUF", "S", "BLE", "TRY", "G", "PTH",
+    "DTZ", "PT",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests check results with plain assert statements, which is how pytest is meant to be
+# used; S101 is about asserts in shipped code, which Python can strip with -O.
+"tests/*.py" = ["S101"]
+
+[tool.mypy]
+strict = true
+files = ["tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

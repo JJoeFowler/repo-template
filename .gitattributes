@@ -1,0 +1,5 @@
+# Store text files with LF line endings, in the repository and in every checkout, as
+# every repository made from the template does. The files under template/ have their
+# own .gitattributes, which Git applies to them as well, and which every repository
+# gets.
+* text=auto eol=lf

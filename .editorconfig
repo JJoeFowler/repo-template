@@ -1,0 +1,27 @@
+# EditorConfig for the template's own files: its README, configuration, and tests.
+# The files under template/ follow template/.editorconfig, which every repository
+# gets and which stops the search there (root = true).
+# https://editorconfig.org
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+# Python: PEP 8 four-space indentation; 88 columns is the Ruff formatter default.
+[*.py]
+max_line_length = 88
+
+# YAML and JSON: two-space indentation and an 80-column width, as Prettier formats.
+[*.{yml,yaml,json}]
+indent_size = 2
+max_line_length = 80
+
+# Markdown: one paragraph per line, so no line-length limit.
+[*.md]
+max_line_length = off

@@ -1,0 +1,9 @@
+# Changelog
+
+All notable changes to the template are recorded here, for the maintainer deciding when to update each repository made from it. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and each version is a tag that repositories update to with `copier update`. An entry says what a repository gets when it updates, and anything to do by hand afterward.
+
+## [Unreleased]
+
+### Added
+
+- The first version of the template, for code and documentation repositories: the shared documents; style guides for Python, TypeScript, C#, PowerShell, and Markdown content; the C# tooling and its settings guide; one CI workflow for the chosen languages and for Markdown, whose first job fails rather than skips when a repository contradicts its template answers, or changes them in a way an update must not; two pull request templates, a short default and a detailed one; and the repository tools. A `languages` question chooses which of Python, TypeScript, C#, and PowerShell a repository gets, and languages can be added later but not removed. A `license` question chooses MIT, or, for a documentation repository, all rights reserved for the writing in `content/` with MIT for the rest, which is the default there. The kind and the license can't be changed by a later update, and CI checks that `LICENSE` agrees with the license answer.

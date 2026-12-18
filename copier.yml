@@ -1,0 +1,142 @@
+# The questions Copier asks when it makes a repository from this template, and the
+# settings that say how it copies and updates. README.md explains how to use it.
+#
+# The questionnaire is kept short on purpose: each answer is a fact every new
+# repository needs, and anything longer than a line, such as what a project promises
+# its users, is a "This repository" section filled in by hand after creation.
+#
+# Two answers decide which files exist. The kind adds content/ for documentation
+# repositories. The languages answer decides which language files a repository gets:
+# a language not chosen has no project folder, style guide, language-specific editor
+# settings, or CI job. Both are fixed at creation, except that languages can be added
+# later with `copier update` and a longer answer; README.md shows the command.
+# Removing a language or changing the kind isn't supported, and the repository's CI
+# fails if either happens (see "Updating a repository" in README.md).
+
+# The version the template is tested with; README.md says how to upgrade it.
+_min_copier_version: "9.19.1"
+
+# Only the files under template/ are copied. This file, the template's own README,
+# changelog, and tests stay out of every repository made from it.
+_subdirectory: template
+
+# Files a repository owns outright once it exists. Copier writes them when the
+# repository is created and never touches them again, even when the template's
+# version changes, so a repository's own README or changelog can't be overwritten
+# or merged into. Everything else is shared: `copier update` applies the template's
+# changes to it with a three-way merge, keeping the repository's own edits.
+_skip_if_exists:
+  # The project's own front page and history, written from day one.
+  - README.md
+  - CHANGELOG.md
+  # The license carries the year the repository was created.
+  - LICENSE
+  # Who reviews what is a per-repository decision.
+  - .github/CODEOWNERS
+  # The repository's own list of Markdown files exempt from the unwrap check.
+  - .unwrapignore
+  # The placeholder READMEs, replaced by each project's own once it's added.
+  - python/README.md
+  - typescript/README.md
+  - csharp/README.md
+  - powershell/README.md
+
+_message_after_copy: |
+  The repository files are ready in {{ _copier_conf.dst_path }}.
+
+  Next, as the template's README describes: fill in the "This repository"
+  sections, review the setup commit, push it to main, and turn on the rulesets.
+
+project_name:
+  type: str
+  help: The repository's name on GitHub, in lowercase with hyphens
+  validator: >-
+    {% if not (project_name | regex_search('^[a-z0-9]+(-[a-z0-9]+)*$')) %}Use lowercase
+    letters and digits, with single hyphens between words, such as my-project.{% endif %}
+
+project_description:
+  type: str
+  help: One sentence saying what the repository is for
+  validator: >-
+    {% if not project_description | trim %}A description is required.{% elif '\n' in
+    project_description %}Write it on one line.{% elif project_description | length > 200
+    %}Keep it under 200 characters.{% endif %}
+
+repo_kind:
+  type: str
+  help: What the repository mainly holds (it can't be changed later)
+  choices:
+    "Code: libraries, tools, and applications": code
+    "Documentation: mainly writing and notes, in content/; it may also hold code": documentation
+  default: code
+
+license:
+  type: str
+  help: >-
+    The license for the repository's own material (it can't be changed by a later
+    update; third-party material keeps its own terms)
+  choices:
+    "MIT, for all of the repository's own material": mit
+    "All rights reserved for the writing in content/, MIT for the rest": content-reserved
+  default: "{{ 'content-reserved' if repo_kind == 'documentation' else 'mit' }}"
+  validator: >-
+    {% if license == 'content-reserved' and repo_kind != 'documentation' %}Only a
+    documentation repository has a content/ folder to reserve.{% endif %}
+
+languages:
+  type: str
+  help: >-
+    The languages the repository's code is written in (choose any number, or none).
+    Only these get a folder, a style guide, editor settings, and CI jobs
+  multiselect: true
+  choices:
+    Python: python
+    TypeScript: typescript
+    "C#": csharp
+    PowerShell: powershell
+  default: "{{ ['python'] if repo_kind == 'code' else [] }}"
+
+maintainer_name:
+  type: str
+  help: The maintainer's public name, used in the license
+  default: Joe Fowler
+  validator: >-
+    {% if not maintainer_name | trim %}A name is required.{% elif '\n' in maintainer_name
+    %}Write it on one line.{% endif %}
+
+github_owner:
+  type: str
+  help: >-
+    The GitHub user that owns the repository and reviews its pull requests (for an
+    organization, edit .github/CODEOWNERS afterward to name a team)
+  default: JJoeFowler
+  validator: >-
+    {% if not (github_owner | regex_search('^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}$')) %}Use a
+    GitHub user name: letters, digits, and single hyphens.{% endif %}
+
+contact_email:
+  type: str
+  help: The public email address for Code of Conduct reports
+  default: jjoefowler.dev@gmail.com
+  validator: >-
+    {% if not (contact_email | regex_search('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')) %}Use an
+    email address, such as name@example.com.{% endif %}
+
+copyright_year:
+  type: int
+  help: The year the repository is created, for the license
+  validator: "{% if copyright_year < 2000 or copyright_year > 2100 %}Use a four-digit year.{% endif %}"
+
+dated_file_time_zone:
+  type: str
+  help: >-
+    The time zone dated file names use, as written in prose, such as "UTC" or
+    "Mountain Standard Time (UTC-7, no daylight saving time)"
+  default: UTC
+  when: "{{ repo_kind == 'documentation' }}"
+
+maintainer_label:
+  type: str
+  help: The label that marks the maintainer's own decisions in notes
+  default: "{{ maintainer_name.split() | first | upper }}"
+  when: "{{ repo_kind == 'documentation' }}"

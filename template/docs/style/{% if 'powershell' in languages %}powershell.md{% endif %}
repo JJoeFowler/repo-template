@@ -1,0 +1,116 @@
+# PowerShell style
+
+This file holds the rules that apply only to PowerShell. The rules that apply in every language, such as how to write documentation, choose names, and structure tests, are in [STYLE.md](../../STYLE.md), and aren't repeated here.
+
+**How to read this guide.** The baseline follows the language's common conventions and the configuration in this repository. Going the extra mile is this project's house standard, meant to keep code, much of it written with AI assistance, easy to review and maintain. It's a choice made here, not a claim about what every project in the language does, and it scales with the change: a one-line fix isn't asked for the documentation a new module needs. Tools enforce only what the guide says they enforce; the rest is for review.
+
+**Where these rules come from.** They're compiled from PowerShell's authoritative guides, the community [PowerShell Practice and Style guide](https://poshcode.gitbook.io/powershell-practice-and-style/), Microsoft's PowerShell documentation, including [approved verbs](https://learn.microsoft.com/powershell/scripting/developer/cmdlet/approved-verbs-for-windows-powershell-commands), [advanced functions](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions_advanced), and [comment-based help](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help), and the rules of [PSScriptAnalyzer](https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/overview) and [Pester](https://pester.dev/), and from what well-run projects strive for. Common practice is what most PowerShell scripts do; best practice is what careful PowerShell engineers aim for. This repository, like all the maintainer's repositories, holds itself to best practice rather than just the common baseline.
+
+The file has two parts. [The baseline](#the-baseline) is the conventions any PowerShell contributor will already recognize. [Going the extra mile](#going-the-extra-mile) is the rules that go further than most projects ask. **Both are required here, and both are checked in review**: "extra mile" means beyond what's usual, not optional.
+
+## The baseline
+
+### Tools
+
+- **[PSScriptAnalyzer](https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/overview)** lints every script and module, with its settings in `PSScriptAnalyzerSettings.psd1`.
+- **[Pester](https://pester.dev/) 5** runs the tests. It's a development-only tool, so its Apache 2.0 license meets the [license rules](../../CONTRIBUTING.md#licenses).
+
+### Formatting
+
+The layout follows the PowerShell Practice and Style guide's [code layout rules](https://poshcode.gitbook.io/powershell-practice-and-style/style-guide/code-layout-and-formatting):
+
+- **Lines are at most 115 characters**, the limit the PowerShell Practice and Style guide suggests and this project has chosen, which fits the default console width with room for a prompt.
+- **Four spaces per indentation level**, never tabs.
+- **Braces follow the "one true brace style"**: the opening brace ends the line, and the closing brace starts its own line, with `else`, `catch`, and `finally` on the same line as the closing brace before them.
+- **Language keywords and operators are lowercase**: `if`, `foreach`, `-eq`, `-and`.
+- **Split a long command with splatting**, a hashtable of parameters passed with `@parameters`, never with backtick line continuations, which break silently when a space follows them.
+
+### Naming
+
+- **Functions are named `Verb-Noun`**, using only [approved verbs](https://learn.microsoft.com/powershell/scripting/developer/cmdlet/approved-verbs-for-windows-powershell-commands) (run `Get-Verb` to list them) and a singular noun, such as `Get-ArchiveEntry`. Unapproved verbs make a module warn on import and confuse users who rely on the conventions.
+- **Functions, parameters, and public properties use `PascalCase`.** Local variables use `camelCase`.
+- **Never use aliases or positional parameters in a script**: write `Get-ChildItem -Path $folderPath`, not `gci $folderPath`. Aliases differ between systems, and a full name says exactly what runs.
+
+### Help
+
+- **Every script and function has comment-based help**, with at least `.SYNOPSIS`, `.DESCRIPTION`, a `.PARAMETER` entry for each parameter, and an `.EXAMPLE`, so `Get-Help` works on it ([about_Comment_Based_Help](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help)).
+
+### Tests
+
+- **Test files are named `<Script>.Tests.ps1`.** Group them with `Describe` for the function under test and `Context` for a situation, and write each `It` description in the same three parts as a test name: what's tested, under what condition, and what's expected.
+
+## Going the extra mile
+
+### Strict and stopping
+
+Most scripts carry on after an error and quietly use variables that were never set. Here, every script and module starts by turning both off:
+
+```powershell
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+```
+
+- **`Set-StrictMode -Version 3.0`** makes reading an unset variable or a missing property an error, instead of silently giving `$null`. Pin the version: Microsoft warns that `Latest` can change meaning in a new release, and 3.0 behaves the same on Windows PowerShell 5.1 and PowerShell 7.
+- **`$ErrorActionPreference = 'Stop'`** makes PowerShell's ordinary non-terminating errors, in this scope, stop the script, so `try`, `catch`, and `finally` actually see them. Without it, most errors are reported and then ignored. It doesn't cover native programs, which the next rule does.
+- **Check every native command's exit code.** A native program, such as `git` or `dotnet`, doesn't raise a PowerShell error when it fails: check `$LASTEXITCODE` immediately after each call and stop with a clear message if it shows a failure. Most programs use any nonzero code for failure, but some use particular codes for ordinary results, such as `robocopy`, so check each program's documented codes. On PowerShell 7.3 and later, `$PSNativeCommandUseErrorActionPreference = $true` does this automatically, but a script that also runs on Windows PowerShell 5.1 still checks by hand.
+- **Clean up in `finally`**, which runs whether the script succeeds, fails, or is stopped.
+
+### Advanced functions
+
+- **Every function is an advanced function**, starting with `[CmdletBinding()]` and a `param` block, so it supports `-Verbose`, `-ErrorAction`, and the other common parameters ([about_Functions_Advanced](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions_advanced)).
+- **Type every parameter**, and validate it with attributes such as `[Parameter(Mandatory)]`, `[ValidateNotNullOrEmpty()]`, `[ValidateSet(...)]`, and `[ValidateRange(...)]`, so bad input is refused before the function's body runs.
+- **Declare what a function returns** with `[OutputType(...)]`.
+- **A function that changes anything**, such as writing files or calling a service, declares `[CmdletBinding(SupportsShouldProcess)]` and checks `$PSCmdlet.ShouldProcess(...)` before each change, so `-WhatIf` and `-Confirm` work.
+- **Keep the script's entry point focused on orchestration.** The top level reads its parameters, calls documented functions in order, and handles the exit code; the real work happens in the functions, each with explicit inputs and outputs.
+
+### Help: the whole contract
+
+The baseline asks for help on every script and function. Here, the help also meets STYLE.md's [implementation test](../../STYLE.md#documentation-is-a-specification):
+
+- **`.DESCRIPTION` carries the contract**: what the function is for, the order it does things in, what it changes outside itself, and how it fails.
+- **`.PARAMETER` explains each parameter's meaning, valid values, and default.**
+- **`.OUTPUTS` says what goes to the pipeline**, and `.NOTES` lists the exit codes of a script.
+- **`.EXAMPLE` shows real invocations**, including one with a path containing spaces where paths are involved.
+
+### Output
+
+PowerShell has several output streams, and using the right one is what lets a caller capture results without capturing chatter:
+
+- **Results go to the pipeline as objects**, never as formatted text, so callers can filter and sort them. Don't mix different kinds of object in one function's output.
+- **Anything a statement produces goes to the output unless it's captured.** Assign unwanted results to `$null`, as in `$null = $list.Add($item)`, so they don't leak into what the function returns.
+- **Diagnostics use the matching stream**: `Write-Verbose` for detail, `Write-Information` for progress, `Write-Warning` for problems the script works around, and `Write-Error` or `throw` for failures.
+- **Keep `Write-Host` for messages meant only for a person watching.** Since PowerShell 5.0 it writes to the information stream, so it can be redirected, but it isn't output: a caller can't use it as a result. Results go to the output, and diagnostics to the matching stream above.
+
+### Compatibility and files
+
+- **State the minimum version** with `#Requires -Version`. If Windows PowerShell 5.1 is supported, don't use syntax added in PowerShell 7, such as the ternary operator, `??`, `&&`, or `ForEach-Object -Parallel`, and let PSScriptAnalyzer's compatibility rules check it.
+- **Encoding.** Windows PowerShell 5.1 reads a script without a byte-order mark using the system's legacy code page, so a non-ASCII character in such a script can be misread. Keep scripts that must run on 5.1 to ASCII, or save them as UTF-8 with a byte-order mark, as an explained exception to the repository's UTF-8-without-BOM rule: add an `.editorconfig` section for those files, such as `[powershell/legacy/*.ps1]` with `charset = utf-8-bom`, so editors keep the mark, and test the script on both versions. Writing files has the same split: `-Encoding utf8` writes a byte-order mark on 5.1 and none on 7, so a script whose output bytes matter writes them explicitly, as with `[System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))`.
+- **Name the encoding when writing files**, with `-Encoding utf8`, and be aware that 5.1 writes a byte-order mark with it while 7 doesn't.
+- **Build paths with `Join-Path`**, quote every path, and use `-LiteralPath` for paths that come from outside, since `-Path` treats square brackets as wildcards.
+- **Test paths with spaces**, in both PowerShell versions the script supports.
+
+### Security
+
+- **Never use `Invoke-Expression`** on anything built from input; call commands directly or with splatting.
+- **Never put a password or token in a script or a parameter's default.** Accept a `[PSCredential]` or read a secret from the environment the caller sets, and never write it to a log or the output.
+
+### Tests
+
+The rules for what a test checks and how it's documented are in [STYLE.md](../../STYLE.md#tests). In Pester 5:
+
+- **Load the code under test in `BeforeAll`**, never at the top level of the test file, so discovery and running stay separate.
+- **Each `It` block has a comment saying why the test exists**, and `# Arrange:`, `# Act:`, and `# Assert:` comments that follow STYLE.md.
+- **Give every data-driven case a name.** Use `-ForEach` with hashtables that include a `Name`, and put `<Name>` in the `It` description.
+- **When an error is the expected result**, `{ ... } | Should -Throw -ExceptionType ([System.IO.FileNotFoundException])` is the "Act and Assert" section; check the message too when it's part of the contract.
+- **Use `Mock`** for commands with side effects, such as native programs or network calls, and `Should -Invoke` only when the call itself is part of the contract.
+- **Use `TestDrive:`** for temporary files; Pester creates and removes it for each `Describe` block.
+- **Exercise every changed entry point** with Pester, including its exit codes and its handling of a path with spaces.
+
+### Linting
+
+PSScriptAnalyzer runs with all its default rules, which catch aliases, unapproved verbs, `Write-Host`, plain-text passwords, and unused variables, among others. On top of them, the settings enable the formatting rules matching the layout above, and the compatibility rules for every PowerShell version the repository supports. A suppression uses `[Diagnostics.CodeAnalysis.SuppressMessageAttribute(...)]` on the narrowest scope possible, with its justification argument filled in. CI fails on any diagnostic, warnings and information included, since the house rule is no warnings: PSScriptAnalyzer's own `-EnableExit` counts only errors, so the CI job checks the results itself.
+
+### What the checks catch, and what review catches
+
+- **The checks catch:** the PSScriptAnalyzer rules, version compatibility, and the Pester tests.
+- **Review catches the rest:** whether every function's help passes the implementation test, whether output goes to the right streams, whether native exit codes are checked, and whether each test's Arrange, Act, and Assert comments actually explain it.
