@@ -23,6 +23,17 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels the run it replaces, so a pull
+# request waits for one run, not for several in turn, and only its latest commit's
+# result is reported. Nothing else cancels a run in progress: each commit on main
+# gets its own complete run, and a run started by hand for a commit that's already
+# being checked waits for that run to finish. A cancelled run's "all checks" still
+# runs and fails, so a cancelled run never counts as a pass. Generated repositories'
+# CI does the same.
+concurrency:
+  group: template-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   linux:
     name: checks on Linux
