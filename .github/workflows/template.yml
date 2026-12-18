@@ -113,10 +113,23 @@ jobs:
   # The template is checked out and rendered on Windows too: a path Windows can't
   # create, or a rendering difference there, would break the template for every
   # Windows user. unwrap-markdown's own test runs on Linux only.
+  #
+  # Windows runs the same whole suite, split over four runners so it takes about as
+  # long as Linux: each runs one shard, balanced by measured time
+  # (tests/conftest.py, tests/test_durations.json), with two pytest-xdist workers.
+  # Each shard uploads its own unfiltered collection of the suite and a report of
+  # what it ran, and "all checks" fails unless the shards together ran every
+  # collected test exactly once, and every one passed or skipped as expected
+  # (tests/check_shards.py).
   windows:
-    name: checks on Windows
+    name: checks on Windows (${{ matrix.shard }} of 4)
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      # Every shard finishes, so one failure doesn't hide another.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -164,13 +177,29 @@ jobs:
           catch {
               Write-Output "Defender status unknown: $($_.Exception.Message)"
           }
+      # The whole suite, unfiltered, for "all checks" to compare the shards with.
+      - name: Collect every test ID
+        run: |
+          mkdir -p "$RUNNER_TEMP/shard"
+          uv run --locked pytest --collect-only -q > "$RUNNER_TEMP/shard/collection.txt"
       - name: Generate repositories and test updates
         env:
+          SHARD: ${{ matrix.shard }}
           GIT_AUTHOR_NAME: Template Tests
           GIT_AUTHOR_EMAIL: tests@example.com
           GIT_COMMITTER_NAME: Template Tests
           GIT_COMMITTER_EMAIL: tests@example.com
-        run: uv run --locked pytest --durations=25 -rs
+        run: >-
+          uv run --locked pytest -n 2 --shard "$SHARD/4" --durations=25 -rs
+          --junitxml="$RUNNER_TEMP/shard/junit.xml"
+      - name: Upload what this shard ran
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard
+          if-no-files-found: error
+          retention-days: 7
 
   # The one check the ruleset requires; its name must stay stable.
   all-checks:
@@ -180,6 +209,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # A matrix's result is "success" only when every one of its jobs succeeded.
       - name: Fail unless both platforms passed
         env:
           JOB_RESULTS: ${{ join(needs.*.result, ' ') }}
@@ -191,3 +221,14 @@ jobs:
               exit 1
             fi
           done
+      - name: Check out the template
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download what each Windows shard ran
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-shard-*
+          path: ${{ runner.temp }}/shards
+      - name: Fail unless the Windows shards ran the whole suite once
+        run: python3 tests/check_shards.py "$RUNNER_TEMP/shards" --shards 4
