@@ -48,11 +48,26 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
+        id: setup-uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install the template's locked development tools
         working-directory: template-repository
         run: uv sync --locked
+      # Recorded so timings can be compared between runs; see
+      # .github/workflows/benchmark.yml.
+      - name: Report the environment
+        working-directory: template-repository
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: |
+          echo "Image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          echo "CPUs: $(nproc)"
+          echo "uv cache hit: ${CACHE_HIT:-unknown}"
+          uv --version
+          git --version
+          uv run --locked python --version
+          uv run --locked pytest --version
       - name: Check formatting
         working-directory: template-repository
         run: uv run --locked ruff format --check .
@@ -72,7 +87,9 @@ jobs:
           GIT_AUTHOR_EMAIL: tests@example.com
           GIT_COMMITTER_NAME: Template Tests
           GIT_COMMITTER_EMAIL: tests@example.com
-        run: uv run --locked pytest
+        # The slowest tests and the reason for each skip, so a run's time can be
+        # compared with earlier ones.
+        run: uv run --locked pytest --durations=25 -rs
 
       # The tools' configuration is itself a template, so their checks run in a
       # repository generated with every language, which has every tool, exactly as a
@@ -112,17 +129,48 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
+        id: setup-uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install the template's locked development tools
         run: uv sync --locked
+      # Recorded so timings can be compared between runs; see
+      # .github/workflows/benchmark.yml.
+      - name: Report the environment
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: |
+          echo "Image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          echo "CPUs: ${NUMBER_OF_PROCESSORS:-unknown}"
+          echo "uv cache hit: ${CACHE_HIT:-unknown}"
+          uv --version
+          git --version
+          uv run --locked python --version
+          uv run --locked pytest --version
+      # Read-only: reports whether Defender is scanning, and changes nothing. The
+      # runner image is built to turn real-time scanning off; this shows whether it
+      # did. If the status can't be read, the step says so and passes.
+      - name: Report Microsoft Defender's status
+        shell: pwsh
+        run: |
+          try {
+              Get-MpComputerStatus |
+                  Select-Object AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, IsTamperProtected |
+                  Format-List | Out-String | Write-Output
+              Get-MpPreference |
+                  Select-Object DisableRealtimeMonitoring, ExclusionPath |
+                  Format-List | Out-String | Write-Output
+          }
+          catch {
+              Write-Output "Defender status unknown: $($_.Exception.Message)"
+          }
       - name: Generate repositories and test updates
         env:
           GIT_AUTHOR_NAME: Template Tests
           GIT_AUTHOR_EMAIL: tests@example.com
           GIT_COMMITTER_NAME: Template Tests
           GIT_COMMITTER_EMAIL: tests@example.com
-        run: uv run --locked pytest
+        run: uv run --locked pytest --durations=25 -rs
 
   # The one check the ruleset requires; its name must stay stable.
   all-checks:

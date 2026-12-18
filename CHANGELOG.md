@@ -11,3 +11,4 @@ All notable changes to the template are recorded here, for the maintainer decidi
 ### Changed
 
 - The template repository's own Dependabot no longer has a job for `template/tools`, which failed on every run because that folder's project file is a `.jinja` template Dependabot doesn't recognize. `template/tools/uv.lock` is now updated by hand, as `.github/dependabot.yml` describes. Repositories made from the template are unchanged: each one's own Dependabot keeps its `tools/uv.lock` current.
+- The template repository's own CI now reports its 25 slowest tests, each skip's reason, and the runner's environment, and a hand-run benchmark workflow times the suite under different settings, to make the template's checks faster without dropping any. pytest-xdist is a new development dependency of the template repository only. Repositories made from the template are unchanged.
