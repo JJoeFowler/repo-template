@@ -7,3 +7,7 @@ All notable changes to the template are recorded here, for the maintainer decidi
 ### Added
 
 - The first version of the template, for code and documentation repositories: the shared documents; style guides for Python, TypeScript, C#, PowerShell, and Markdown content; the C# tooling and its settings guide; one CI workflow for the chosen languages and for Markdown, whose first job fails rather than skips when a repository contradicts its template answers, or changes them in a way an update must not; two pull request templates, a short default and a detailed one; and the repository tools. A `languages` question chooses which of Python, TypeScript, C#, and PowerShell a repository gets, and languages can be added later but not removed. A `license` question chooses MIT, or, for a documentation repository, all rights reserved for the writing in `content/` with MIT for the rest, which is the default there. The kind and the license can't be changed by a later update, and CI checks that `LICENSE` agrees with the license answer.
+
+### Changed
+
+- The template repository's own Dependabot no longer has a job for `template/tools`, which failed on every run because that folder's project file is a `.jinja` template Dependabot doesn't recognize. `template/tools/uv.lock` is now updated by hand, as `.github/dependabot.yml` describes. Repositories made from the template are unchanged: each one's own Dependabot keeps its `tools/uv.lock` current.
