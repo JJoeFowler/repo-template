@@ -1,6 +1,8 @@
 # Dependabot for the template repository itself: the actions pinned in its own
 # workflow, and its own test tools. It opens ordinary pull requests and never merges
-# anything itself.
+# anything itself. As in the repositories made from the template, each ecosystem's
+# minor and patch updates arrive together as one weekly pull request, and a major
+# update opens on its own.
 #
 # Two things here aren't covered, so they're updated by hand:
 # - The actions pinned in template/.github/workflows/ci.yml.jinja: Dependabot reads
@@ -21,6 +23,10 @@ updates:
       interval: weekly
     commit-message:
       prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: uv
     directory: /
@@ -28,3 +34,7 @@ updates:
       interval: weekly
     commit-message:
       prefix: build
+    groups:
+      test-tools:
+        patterns: ["*"]
+        update-types: [minor, patch]
