@@ -4,6 +4,8 @@ All notable changes to the template are recorded here, for the maintainer decidi
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-21
+
 ### Added
 
 - The first version of the template, for code and documentation repositories: the shared documents; style guides for Python, TypeScript, C#, PowerShell, and Markdown content; the C# tooling and its settings guide; one CI workflow for the chosen languages and for Markdown, whose first job fails rather than skips when a repository contradicts its template answers, or changes them in a way an update must not; two pull request templates, a short default and a detailed one; and the repository tools. A `languages` question chooses which of Python, TypeScript, C#, and PowerShell a repository gets, and languages can be added later but not removed. A `license` question chooses MIT, or, for a documentation repository, all rights reserved for the writing in `content/` with MIT for the rest, which is the default there. The kind and the license can't be changed by a later update, and CI checks that `LICENSE` agrees with the license answer.
@@ -15,3 +17,6 @@ All notable changes to the template are recorded here, for the maintainer decidi
 - The template repository's own Windows checks now run the whole suite split over four runners, balanced by measured time, with two workers each, so a pull request waits about 2½ minutes instead of about 10½. The required check fails unless the four shards together ran every collected test exactly once and passed. Repositories made from the template are unchanged.
 - Dependabot, in every repository made from the template and in the template repository itself, now groups each ecosystem's minor and patch updates into one pull request a week, instead of one pull request per dependency. A major update still opens a pull request of its own, and security updates, once they're turned on in a repository's settings, are neither grouped nor delayed. When a language's project is added, its ecosystem gets a group of the same kind.
 - The template repository's own checks now cancel a pull request's run when a newer commit is pushed to it, as generated repositories' CI already did, so a pull request waits for one run instead of several in turn. Nothing else cancels a run in progress, so each commit on `main` still gets its own complete run.
+
+[Unreleased]: https://github.com/JJoeFowler/repo-template/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/JJoeFowler/repo-template/releases/tag/v0.1.0
