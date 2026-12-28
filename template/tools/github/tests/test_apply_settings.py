@@ -880,26 +880,38 @@ def test_the_required_check_is_the_one_the_workflow_reports() -> None:
 
     GitHub keeps waiting for a required check whose name never appears. Renaming the job
     in the workflow, or the check in the ruleset, without the other would block every
-    merge, and nothing else would point to the cause.
+    merge, and nothing else would point to the cause. And if no active ruleset required
+    the check on main, a pull request could be merged while CI was failing.
     """
     # Arrange: this repository's own files, not the fixed copy, because those are the
     # ones that have to agree with each other.
     workflow = SCRIPT.parents[2] / ".github" / "workflows" / "ci.yml"
     text = (REPOSITORY_SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
 
-    # Act: collect the required names from every ruleset, since a second one requiring
-    # another name would block merging just the same.
+    # The ways a ruleset can name main directly: every branch, the default branch, which
+    # the script requires to be main, or main itself. A pattern that only happens to
+    # match main, such as refs/heads/m*, isn't recognized.
+    main_refs = {"~ALL", "~DEFAULT_BRANCH", "refs/heads/main"}
+
+    # Act: collect the required names from every active ruleset that covers main, since
+    # a second one requiring another name would block merging just the same. One that's
+    # switched off, or that's only for other branches, neither protects main nor blocks
+    # it, so it doesn't count.
     contexts = {
         check["context"]
         for ruleset in json.loads(text)
+        if ruleset["target"] == "branch" and ruleset["enforcement"] == "active"
+        for refs in [ruleset["conditions"]["ref_name"]]
+        if main_refs.intersection(refs["include"])
+        and not main_refs.intersection(refs["exclude"])
         for rule in ruleset["rules"]
         if rule["type"] == "required_status_checks"
         for check in rule["parameters"]["required_status_checks"]
     }
 
     # Assert: the script's name for the check appears as a name in the workflow, and
-    # it's the only one required. This doesn't show that the job runs, only that the
-    # names agree.
+    # it's the only one that main requires. This doesn't show that the job runs, only
+    # that the names agree.
     assert f"name: {settings.REQUIRED_CHECK}" in workflow.read_text(encoding="utf-8")
     assert contexts == {settings.REQUIRED_CHECK}
 
