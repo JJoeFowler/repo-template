@@ -9,7 +9,7 @@ This file is only for AI assistants working on behalf of the maintainer, Joe Fow
 
 ## Ask before acting
 
-Get the maintainer's explicit approval before each commit, push, pull request (opening it or materially editing its description), merge, tag, release, or branch deletion, and before rewriting anything already pushed. [Approval comes first](COMMIT_MESSAGE_GUIDE.md#approval-comes-first) in the commit message guide lists exactly what to show when asking, what to check again just before acting, and what to report afterward. In short:
+Get the maintainer's explicit approval before each commit, push, pull request (opening it or materially editing its description), merge, tag, release, or branch archiving, before rewriting anything already pushed, and before applying GitHub settings or temporarily changing protection. [Approval comes first](COMMIT_MESSAGE_GUIDE.md#approval-comes-first) in the commit message guide lists exactly what to show when asking, what to check again just before acting, and what to report afterward. In short:
 
 - Show the exact text, the exact action and target, the diff or commit range, and the check results, then wait for a clear yes.
 - Do only what was approved. One approval can cover a named sequence, such as "commit, push, and open the pull request"; approving a message alone authorizes nothing else.
@@ -34,7 +34,7 @@ When the maintainer asks you to review a pull request, or to check one before he
 
 - [ ] The repository, pull request number, actual base and head branches and SHAs, combined tree, and merge method match the approved change.
 - [ ] The description matches the actual diff and commits.
-- [ ] Any change to `.github/workflows/`, `tools/ci/`, `tools/markdown/`, `.copier-answers.yml`, a lockfile, `LICENSE`, or the README's license section was read line by line. CI runs the pull request's own copy of its checks, so a passing `all checks` says nothing about a change to the checks themselves, and the rules on languages, kind, and license only hold if nobody edits the script that enforces them.
+- [ ] Any change to `.github/workflows/`, `.github/settings/`, `tools/ci/`, `tools/github/`, `tools/markdown/`, `.copier-answers.yml`, a lockfile, `LICENSE`, or the README's license section was read line by line. CI runs the pull request's own copy of its checks, so a passing `all checks` says nothing about a change to the checks themselves, and the rules on languages, kind, and license only hold if nobody edits the script that enforces them.
 - [ ] All required checks actually ran and passed for the approved combined result, with the tested revision, platforms, and any CI links recorded; during the approved setup phase only, unavailable checks are named and explained. Any remaining optional validation and risks are resolved or explicitly accepted.
 - [ ] Code and tests follow STYLE.md and the language files in docs/style: each docstring or doc comment would let a newcomer implement the function, including its traps; comments explain why; names say what each value is; tests follow Arrange-Act-Assert with independently worked-out expectations.
 - [ ] Every docstring and comment matches what the code actually does.
@@ -50,4 +50,5 @@ When the maintainer asks you to review a pull request, or to check one before he
 
 - Never create or update a lockfile without approval. If one is out of date, stop and tell the maintainer.
 - Never include unrelated changes, and never turn on auto-merge.
-- If something seems to need history rewritten, a ruleset bypassed, or a force-push, stop and let the maintainer decide.
+- Make a clearly named local copy of a branch before every rebase, and before any merge or cherry-pick in doubt, as [Temporary copies](COMMIT_MESSAGE_GUIDE.md#temporary-copies) describes. Never push it and never delete it.
+- Apart from rebasing a pull request's branch onto `main`, as the commit message guide describes, if something seems to need history rewritten, a ruleset bypassed, or a force-push, stop and let the maintainer decide.

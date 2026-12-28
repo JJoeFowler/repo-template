@@ -110,12 +110,15 @@ Follow [STYLE.md](STYLE.md), and the file for your language in [docs/style/](doc
 
 ## Commits and pull requests
 
+Before writing a commit message or pull request description, gather the evidence as the commit message guide describes: the diff, and enough of `git log -p` to know what led to the change, the whole branch for a pull request.
+
 When you write a commit message or pull request description for someone, use the full format in the [commit message guide](COMMIT_MESSAGE_GUIDE.md): a Conventional Commits subject, a plain-text body wrapped at about 80 columns that explains why the change was made and how it works, in the guide's sections, and a pull request description that fills in the detailed template, `.github/PULL_REQUEST_TEMPLATE/detailed.md`. The maintainer's own substantial work follows it too. **A person writing up their own small contribution doesn't**, even if you helped with the change: they can use the short template and a clear subject, as CONTRIBUTING.md's [Making a small fix](CONTRIBUTING.md#making-a-small-fix) says. Don't impose the detailed handoff on them; just make sure your help is credited, in the pull request or with the trailer below.
 
 - Work on a feature branch from the latest `main`, named like `fix/short-description`, and bring it into `main` only through a pull request. Nothing is merged, tagged, or released without the maintainer's approval, and `main` is protected.
 - End every commit you make with a trailer naming you and your model, such as `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and nothing that links to a private session.
 - **Pushing a `v*` tag starts a release, which may publish packages and can't be undone.** Never create or push one unless the maintainer has approved that release.
-- Never amend or rebase published commits, force-push, or try to get around branch protection. If history seems to need rewriting, stop and ask.
+- Never delete a branch, merged ones included. The one exception is archiving, when the maintainer approves it, as the commit message guide describes. That includes the temporary copies you make before a rebase: they stay, on this computer only.
+- Before a pull request merges, its branch is rebased onto `main`, as the commit message guide's [Rebasing onto `main`](COMMIT_MESSAGE_GUIDE.md#rebasing-onto-main) describes: make a clearly named local copy first, check that it holds everything already on GitHub, compare the commits afterward, and push only that branch, naming the exact commit you push and, in the lease, the exact commit being replaced. Never use a bare `--force`, or `--force-with-lease` without that commit. In the maintainer's repository this needs the maintainer's approval; in a contributor's own fork it's up to the contributor. Otherwise don't amend or rebase published commits, force-push, or change branch protection unless the maintainer explicitly approves it for that case. If history seems to need rewriting, stop and ask.
 - Never edit `.copier-answers.yml` by hand. Template updates arrive through `copier update`, as the commit message guide's [Updating from the template](COMMIT_MESSAGE_GUIDE.md#updating-from-the-template) describes.
 
 ## Security and privacy

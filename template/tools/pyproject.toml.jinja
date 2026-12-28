@@ -1,5 +1,5 @@
 # The repository's own development tools: small Python scripts that check its Markdown,
-# decide which CI jobs run{% if 'csharp' in languages %}, and keep the C# settings guide in step{% endif %}. Nothing here is
+# apply its GitHub settings, decide which CI jobs run{% if 'csharp' in languages %}, and keep the C# settings guide in step{% endif %}. Nothing here is
 # published. The Markdown check reads Markdown with markdown-it-py, an MIT-licensed
 # CommonMark parser, and the CI decision reads the template answers with PyYAML, also
 # MIT; everything else is the standard library. This file gives
@@ -46,6 +46,6 @@ convention = "google"
 strict = true
 
 [tool.pytest.ini_options]
-testpaths = ["ci/tests", "markdown/tests"{% if 'csharp' in languages %}, "settings-guide/tests"{% endif %}]
+testpaths = ["ci/tests", "github/tests", "markdown/tests"{% if 'csharp' in languages %}, "settings-guide/tests"{% endif %}]
 # importlib mode lets two test folders hold test files without making either a package.
 addopts = ["--import-mode=importlib"]

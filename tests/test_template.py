@@ -16,6 +16,7 @@ never touched.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -200,6 +201,18 @@ def test_copy_of_each_kind_is_complete_and_fully_rendered(
     assert set(workflow["jobs"]["all-checks"]["needs"]) == expected_jobs - {
         "all-checks"
     }
+    # CodeQL's results are required on every pull request, so its workflow must run on
+    # all of them: nothing filtered out, and forks' changes never given extra access.
+    scan = yaml.safe_load(
+        (repository / ".github/workflows/codeql.yml").read_text(encoding="utf-8")
+    )
+    # YAML 1.1 reads the key "on" as true.
+    assert scan[True] == {
+        "pull_request": {"branches": ["main"]},
+        "push": {"branches": ["main"]},
+        "workflow_dispatch": None,
+    }
+    assert "if" not in scan["jobs"]["analyze"]
     content_folder_exists = (repository / "content").exists()
     assert content_folder_exists == (kind_only_path is not None)
     if kind_only_path:
@@ -686,6 +699,26 @@ def test_every_language_combination_renders_a_valid_layout(
         assert jobs[language]["if"] == f"needs.changes.outputs.{language} == 'true'"
     assert set(jobs["all-checks"]["needs"]) == set(jobs) - {"all-checks"}
     assert jobs["all-checks"]["if"] == "always()"
+    assert jobs["all-checks"]["name"] == "all checks"
+    for path in (
+        ".github/settings/repository.json",
+        ".github/settings/rulesets.json",
+        "docs/repository-setup.md",
+        "tools/github/apply_settings.py",
+        "tools/github/tests/test_apply_settings.py",
+    ):
+        assert (repository / path).is_file(), path
+    rulesets = json.loads(
+        (repository / ".github/settings/rulesets.json").read_text(encoding="utf-8")
+    )
+    main = next(rule for rule in rulesets if rule["name"] == "main")
+    checks = next(
+        rule["parameters"]["required_status_checks"]
+        for rule in main["rules"]
+        if rule["type"] == "required_status_checks"
+    )
+    assert checks == [{"context": jobs["all-checks"]["name"], "integration_id": 15368}]
+
     assert arguments == [
         "--kind",
         recorded_answers["repo_kind"],
