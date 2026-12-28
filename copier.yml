@@ -44,8 +44,9 @@ _skip_if_exists:
 _message_after_copy: |
   The repository files are ready in {{ _copier_conf.dst_path }}.
 
-  Next, as the template's README describes: fill in the "This repository"
-  sections, review the setup commit, push it to main, and turn on the rulesets.
+  Next, as the template's README describes: review the generated setup commit,
+  push it to main, and apply the GitHub settings as docs/repository-setup.md
+  describes. Fill in the "This repository" sections through pull requests afterward.
 
 project_name:
   type: str

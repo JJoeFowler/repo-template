@@ -12,6 +12,8 @@ This guide explains how changes get into this repository: commits, pull requests
 
 Placeholders in angle brackets, such as `<number>`, stand for real values; they're never typed literally.
 
+The rebasing and archiving steps are Bash, and pass values such as commit SHAs from one block to the next in variables. A new shell has none of them, and AI assistants often run each block in a new one. So each later block starts with a `:` line that stops it if a value is missing. Set the missing ones again from what the earlier blocks printed, never by looking them up again: a branch may have moved since, and the new value is one nobody has checked.
+
 # Part 1: How changes are made
 
 ## The one rule
@@ -34,19 +36,25 @@ Before each of these actions:
 - merging a pull request;
 - creating, pushing, or deleting a tag;
 - publishing a release;
-- deleting a branch (other than GitHub's automatic deletion of a feature branch after an approved merge), or rewriting anything that has already been pushed.
+- [archiving a branch](#archiving-a-branch);
+- rewriting anything that has already been pushed;
+- applying GitHub settings or temporarily changing protection rules.
 
 One approval can cover several actions in a row, such as "commit, push, and open the pull request", but only when the maintainer approves that named sequence. Approving a message or a description doesn't, on its own, authorize anything else.
 
 ### What to show when asking
 
-Show the repository, the target branch, pull request, or tag, the action, the exact staged changes or commit range, the complete message or description, and the results of the checks. For a merge, also show the pull request number, the base and head branch names and their commit SHAs, the combined tree SHA, the merge method, and the check results for that tree. For a tag, show the version and the exact commit it will point to.
+Show the repository, the target branch, pull request, or tag, the action, the exact staged changes or commit range, the complete message or description, and the results of the checks. For a merge, also show the pull request number, the base and head branch names and their commit SHAs, the combined tree SHA, the merge method, and the check results for that tree. For a tag, show the version and the exact commit it will point to. For GitHub settings, show the target repository, the exact proposed files and the current preview, including existing protection.
 
 ### If anything changes
 
-Check everything again just before acting. If anything material has changed, such as the content, the scope, the target, or a check result, stop and ask again. A merge approval covers exactly the approved base and head commits: if either has moved, even when the pull request's diff looks the same, check the combined result again and ask again. That doesn't require rebasing the feature branch.
+Check everything again just before acting. If anything material has changed, such as the content, the scope, the target, or a check result, stop and ask again. A merge approval covers exactly the approved base and head commits: if either has moved, even when the pull request's diff looks the same, check the combined result again and ask again.
 
-Some things are never done, whatever is approved: amending or rebasing published commits, force-pushing, bypassing a ruleset, slipping in unrelated changes, or turning on auto-merge. If something seems to need history rewritten, stop and let the maintainer decide.
+Some things are never done, whatever is approved: deleting a branch that hasn't been [archived](#archiving-a-branch), slipping in unrelated changes, or turning on auto-merge.
+
+The one rewrite that's routine is rebasing a feature branch onto `main`, as [Rebasing onto `main`](#rebasing-onto-main) describes. Rewriting `main` or moving a tag is a last resort, for something like a committed secret, and only when the maintainer explicitly approves it for that case, naming the commits or the tag. The rulesets allow no one to do it, so an administrator records the original protection, temporarily changes only the affected rulesets with approval, makes the change, restores the original protection even if the work fails, and verifies it in GitHub and with [the settings script](docs/repository-setup.md). Nothing else gets around a ruleset. If history seems to need rewriting, stop and let the maintainer decide.
+
+**If a secret was pushed, revoke it first**: someone may already have copied it. If the maintainer then wants it out of the history, each branch that holds it is replaced, not lost: replay its commits into a clean copy without the secret, check the copy, and update the original branch ref in place under the same name, without deleting it. A tag that holds the secret is replaced under the approved last-resort rule. Never archive or push anything that still contains the secret; keep affected local backups quarantined and never reuse them. Follow [GitHub's sensitive-data removal guidance](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository), including contacting Support when its conditions apply; forks, clones and pull request references may retain old commits.
 
 ### Afterward
 
@@ -72,14 +80,166 @@ Nobody commits directly to `main`. The one exception is the setup commit of a ne
 
 1. **Start a feature branch from the latest `main`.** Name it with the commit type, a slash, and a short lowercase description with dashes, such as `feat/python-package`, `fix/tofixed-halfway-rounding`, or `docs/contributing-guide`. Don't reuse a branch after it has been merged; start a new one.
 2. **Commit on the feature branch.** Make each commit one logical step with its own full message, because the commits are what lands on `main`. Work done in the repository on the maintainer's behalf is approved commit by commit.
-3. **Open a pull request into `main`.** The maintainer reviews it and chooses how it's merged:
+3. **Rebase onto `main`, then open a pull request into `main`.** See [Rebasing onto `main`](#rebasing-onto-main). The maintainer reviews it and chooses how it's merged:
    - A **rebase merge** is the normal method. GitHub replays the branch's commits onto `main` one by one, so each commit, with its approved message, becomes part of `main`'s history, and no merge commit is added. Every commit on the branch must therefore already meet this guide.
    - A **squash merge** is used only when the maintainer chooses it, for a branch of rough, work-in-progress commits that aren't worth keeping one by one. They become one commit on `main`, with a new message written for it (see [Squash merges](#squash-merges)).
 
-   GitHub then deletes the feature branch automatically if it's in this repository. A branch in a contributor's fork belongs to them; never try to delete it.
+   No branch is deleted, merged ones included (see [Branches are never deleted](#branches-are-never-deleted)). A branch in a contributor's fork belongs to them.
 4. **Release, when the maintainer decides, by tagging a commit on `main`** (see [Releasing](#releasing)).
 
+### Branches are never deleted
+
+A branch is a backup of history. A rebase merge or a squash merge puts new commits on `main`, and a rebased branch replaces its own commits, so a kept branch can be the only place where the work still exists as it was written. Deleting branches looks tidy until something has to be traced or recovered, and by then it's gone. So no branch is deleted, merged or abandoned, unless it has first been [archived](#archiving-a-branch): GitHub's automatic deletion of merged branches is off. Dependabot manages its own branches and may delete them.
+
+### Temporary copies
+
+Before every rebase, and before any merge or cherry-pick whose outcome is in doubt, make a local copy of the branch. Name it after the branch, what it was made before, and the date and time, so it's plainly a temporary copy and never clashes with an earlier one, such as `feat/python-package--before-rebase--2026-01-31--14-30`:
+
+```bash
+git branch feat/python-package--before-rebase--2026-01-31--14-30 HEAD
+```
+
+The copy keeps the original commits easy to find and compare while you work, and afterward it stays as a backup. It lives only on your computer: don't push it, and don't delete it. A local branch costs almost nothing, so there's never a need to decide whether it's safe to remove.
+
+### Archiving a branch
+
+Archiving is for when old branches have piled up enough to get in the way. It's never automatic: the maintainer asks for it, or approves it, naming the branches. A tag under `archive/` keeps the branch's commits, tags don't show in the branch list, and the `Archive Tags` ruleset stops anyone moving or deleting it.
+
+For each approved branch, use its exact name and a unique archive tag (if restored and archived again, choose a new name, for example by adding a timestamp). Check that there is no open pull request, no checked-out copy of the branch in any worktree, and no local-only work. Never archive a local pre-rebase backup. Verify that `origin` is the approved repository. Fetch and record the remote branch tip:
+
+```bash
+branch=feat/python-package
+archive=archive/feat/python-package
+git fetch origin "refs/heads/$branch" &&
+archived_sha=$(git rev-parse --verify FETCH_HEAD) &&
+printf '%s\n' "branch=$branch" "archive=$archive" "archived_sha=$archived_sha"
+```
+
+Stop if any command fails. Verify the local branch, if one exists, has no commits of its own (for example, `git log "$archived_sha..refs/heads/$branch"`). Show the tag name, message and exact commit for approval. Once approved, create and push the tag, then verify the remote tag object and its peeled commit:
+
+```bash
+: "${branch:?}" "${archive:?}" "${archived_sha:?}" &&
+git tag -a "$archive" "$archived_sha" -m "Archive $branch" &&
+tag_sha=$(git rev-parse --verify "refs/tags/$archive") &&
+printf '%s\n' "tag_sha=$tag_sha" &&
+git push --no-follow-tags origin "$tag_sha:refs/tags/$archive" &&
+git ls-remote --exit-code origin "refs/tags/$archive" "refs/tags/$archive^{}"
+```
+
+The first SHA GitHub lists must be `tag_sha`, the tag itself, and the second `archived_sha`, the commit it points to. Confirm the worktree, local-only-work and pull request checks again. Deleting the branch needs approval that names it and that commit, which can be given together with the tag's. The next block checks the tag on GitHub once more, then deletes the branch only if it's still at the archived commit:
+
+```bash
+: "${branch:?}" "${archive:?}" "${archived_sha:?}" &&
+peeled=$(git ls-remote --exit-code origin "refs/tags/$archive^{}") &&
+test "$peeled" = "$archived_sha"$'\t'"refs/tags/$archive^{}" &&
+git push --no-follow-tags --force-with-lease="refs/heads/$branch:$archived_sha" origin ":refs/heads/$branch"
+```
+
+If the deletion succeeds, and the local branch still has no local-only commits and is not checked out in any worktree, delete that local branch with `: "${branch:?}" "${archived_sha:?}" && git merge-base --is-ancestor "refs/heads/$branch" "$archived_sha" && git branch -D "$branch"`. Skip this step if it does not exist. To restore it, set the original branch name, archive tag name and verified archived commit SHA from the archive record, then fetch the actual tag, verify its commit, and create a branch from it:
+
+```bash
+: "${branch:?}" "${archive:?}" "${archived_sha:?}" &&
+git fetch origin "refs/tags/$archive:refs/tags/$archive" &&
+test "$(git rev-parse --verify "refs/tags/$archive^{commit}")" = "$archived_sha" &&
+git switch -c "$branch" "refs/tags/$archive"
+```
+
+GitHub also keeps the last commit of every pull request, under `refs/pull/<number>/head`, which `git fetch origin refs/pull/<number>/head` retrieves. That's a second way back, not a replacement for the tag: it covers only branches that had a pull request, and only the commits the branch ended with.
+
+### Rebasing onto `main`
+
+A pull request's branch is rebased onto the latest `main` before it's opened, and again before it merges if `main` has moved, so its commits follow everything on `main`, in order, with no merge commit. Never merge `main` into a branch, including with GitHub's "Update branch" button's default, which makes a merge commit.
+
+Use a clean checkout of the feature branch (not `main`), and verify the remotes first. In the maintainer's repository, both remotes are normally `origin`; in a fork, the base is normally `upstream` and the branch is published to `origin`. If the latest base is already an ancestor of the feature branch and the feature range has no merge commits, there is nothing to rebase. For an unpublished branch in this situation, simply push the checked, approved branch. Otherwise, the following Bash example assumes an already published branch; use the actual remote names, branch name and a unique local copy name. It needs Git 2.38 or newer, for `--no-update-refs`. Stop if any command fails.
+
+```bash
+base_remote=upstream   # origin in the maintainer's repository
+head_remote=origin
+branch=feat/python-package
+copy=feat/python-package--before-rebase--2026-01-31--14-30
+test "$branch" != main &&
+test "$(git symbolic-ref -q HEAD)" = "refs/heads/$branch" &&
+worktree_status=$(git status --porcelain) &&
+test -z "$worktree_status" &&
+git fetch "$base_remote" refs/heads/main &&
+base_sha=$(git rev-parse --verify FETCH_HEAD) &&
+git fetch "$head_remote" "refs/heads/$branch" &&
+remote_tip=$(git rev-parse --verify FETCH_HEAD) &&
+git branch "$copy" HEAD &&
+git merge-base --is-ancestor "$remote_tip" "$copy" &&
+old_base=$(git merge-base "$base_sha" "$copy") &&
+printf '%s\n' "branch=$branch" "head_remote=$head_remote" "copy=$copy" "base_sha=$base_sha" "remote_tip=$remote_tip" "old_base=$old_base" &&
+merge_commits=$(git rev-list --merges "$old_base..$copy") &&
+test -z "$merge_commits" &&
+git rebase --no-rebase-merges --no-update-refs "$base_sha"
+```
+
+`git merge-base --is-ancestor` prints nothing and stops the chain if the branch on GitHub holds commits your copy doesn't, such as someone else's: bring them in, then start again. The merge-commit check stops it if the branch contains a merge commit, because a rebase would drop how its conflicts were resolved. `--no-update-refs` prevents Git from moving the saved copy or other retained branches even if your Git configuration enables automatic ref updates.
+
+After the rebase succeeds (including resolving any conflicts), compare the old and new commits. If the rebase goes wrong, `git rebase --abort` stops it, and the copy still holds the original. Record the resulting SHA before running the checks and asking for approval, where required:
+
+```bash
+: "${old_base:?}" "${copy:?}" "${base_sha:?}" "${branch:?}" &&
+test "$(git symbolic-ref -q HEAD)" = "refs/heads/$branch" &&
+git range-diff "$old_base..$copy" "$base_sha..HEAD" &&
+rebased_sha=$(git rev-parse --verify HEAD) &&
+printf '%s\n' "rebased_sha=$rebased_sha"
+```
+
+`git range-diff` pairs the old and new commits: `=` marks a commit whose message and changes are the same, and `!` one that differs, with the difference shown. A commit that changed too much to pair, or was dropped or added, shows as `<` for the old one and `>` for the new; compare those by hand. Run the checks on that SHA. After approval where required, use only the exact inspected remote tip and approved rebased SHA, not a fresh fetch or an unqualified HEAD. Verify the remote still names the approved repository:
+
+```bash
+: "${branch:?}" "${head_remote:?}" "${remote_tip:?}" "${rebased_sha:?}" &&
+test "$branch" != main &&
+test "$(git rev-parse --verify "refs/heads/$branch")" = "$rebased_sha" &&
+git push --no-follow-tags --force-with-lease="refs/heads/$branch:$remote_tip" "$head_remote" "$rebased_sha:refs/heads/$branch"
+```
+
+This refuses if the remote tip changed after the inspection, even if a background fetch updated a tracking ref. The explicit source SHA prevents pushing a different checkout, and `--no-follow-tags` prevents publishing an unrelated annotated tag. It does not prove the rebase preserved every change; the saved branch, ancestry check, range-diff and checks do that work together. Never substitute a bare `--force`, or `--force-with-lease` without the commit, even together with `--force-if-includes`: both can overwrite commits your branch no longer contains. If refused, fetch, inspect and start again. For a branch that has never been published, omit the head fetch and ancestry check; save the branch before any necessary rebase, compare and test it. Record its approved SHA as `rebased_sha` (even if no rebase was needed) and use a normal explicit first push:
+
+```bash
+: "${branch:?}" "${head_remote:?}" "${rebased_sha:?}" &&
+test "$branch" != main &&
+test "$(git rev-parse --verify "refs/heads/$branch")" = "$rebased_sha" &&
+git push --no-follow-tags "$head_remote" "$rebased_sha:refs/heads/$branch"
+```
+
+Prefer this local procedure to GitHub's "Update with rebase". If using the web option, first fetch and save the exact published head locally; afterward fetch and inspect the new head and do not force-push a stale checkout. For a contributor's fork, ask the contributor to update it if you lack permission. Commenting `@dependabot rebase` asks Dependabot to rebase its own pull request, which needs no copy.
+
+This force push is allowed only on the pull request's own branch, never on `main` or a tag in normal work.
+
+A rebase gives the commits new SHAs. In this repository it needs the maintainer's approval like any push, CI runs again, and the new head and base are approved before merging. Ask again if resolving a conflict changed any commit. In their own fork, a contributor needs no approval to rebase.
+
 ## Writing a commit message
+
+### Gather the evidence first
+
+A message written from memory, or from a glance at the file names, misses things. Before drafting, read the change itself and enough history to know what led to it. This applies to people and AI assistants alike.
+
+**The change.** Stage what the commit will hold, then read exactly that:
+
+```bash
+git status --short
+git diff --staged --name-status
+git diff --staged --stat
+git diff --staged
+```
+
+`--name-status` gives the list for Files Changed, and `--stat` shows how large the change is. A new file appears only once it's staged. When the plain diff is hard to read, add an option:
+
+- `--ignore-all-space` (or `-w`) hides whitespace changes, for a change that re-indents or reformats. Read the plain diff too where indentation carries meaning, as in Python and YAML.
+- `--word-diff` marks changed words instead of whole lines, for prose and other wording.
+
+**The history.** A change often makes sense only beside what came before it: what was tried, what was fixed, and what was meant. Read earlier commits with their messages and their diffs:
+
+```bash
+git log -p --reverse origin/main..HEAD    # the commits already on this branch
+git log -p -n 5 -- <path>                 # recent changes to a file
+```
+
+How far back to go is a judgment. A change that stands alone needs little history. A fix, a follow-up, or a change of direction needs enough to explain what went wrong or what's being replaced: follow it back to the commit that introduced the problem. Don't read more than the message needs.
+
+A squash message covers a whole branch, so it needs the evidence a pull request description does, described in [Gather the evidence for a pull request](#gather-the-evidence-for-a-pull-request).
 
 ### The subject line
 
@@ -117,15 +277,17 @@ The body is plain text, wrapped at about 80 columns so it reads comfortably in a
 
 Every commit, including a squash commit, uses these sections, in this order. Each heading is a title line, then a line of hyphens the same length, then a blank line.
 
-1. **Summary**: two to four sentences on what the commit does and why it matters.
-2. **Files Changed**: every file the commit touches, one per line, marked with Git's status letters: `A` added, `M` modified, `D` deleted, `R` renamed (old path, then new).
-3. **Why**: the problem or need behind the change, and the context a reader needs to make sense of it.
-4. **What Changed**: what each file or area now does differently, grouping small related files where that reads better.
-5. **How It Works**: the approach, the design decisions, and the alternatives that were considered and why they lost.
-6. **Testing**: exactly what was checked, by which tests or by hand, and what wasn't. Never claim a check that didn't happen.
-7. **Follow-Up**: anything left open, needing a decision, or planned next. Write `None.` if nothing is left.
+1. **TL;DR**: the whole message in one to three sentences, for a person who reads nothing else. Write what a busy developer would type if this were the entire commit message: what changed, and anything a reader must know or do. Leave out file names, reasoning, and anything that only makes sense after reading further down.
+2. **Summary**: the introduction to the rest: what the commit does and why it matters. Unlike the TL;DR, it can take a few paragraphs when the change has several parts.
+3. **Files Changed**: every file the commit touches, one per line, marked with Git's status letters: `A` added, `M` modified, `D` deleted, `R` renamed (old path, then new).
+4. **Background**: how things stood before this change, for someone who has never seen the project, or who has forgotten it. Say what each repository, tool, or earlier decision named below is, and how they're related. When the message compares two things, say how they differ, and whether one is based on the other. The problem itself belongs in Why.
+5. **Why**: the problem or need behind the change.
+6. **What Changed**: what each file or area now does differently, grouping small related files where that reads better.
+7. **How It Works**: the approach, the design decisions, and the alternatives that were considered and why they lost.
+8. **Testing**: exactly what was checked, by which tests or by hand, and what wasn't. Never claim a check that didn't happen.
+9. **Follow-Up**: anything left open, needing a decision, or planned next. Write `None.` if nothing is left.
 
-In a very small commit, such as a typo fix, sections that would only say "nothing" can be left out. Summary, Files Changed, and Why are always there, even if each is a single sentence.
+In a small commit, sections that would only say "nothing" can be left out, and so can the TL;DR when the Summary is already that short. Summary, Files Changed, and Why are always there, even if each is a single sentence.
 
 The **footer block** comes last, after a blank line: any `BREAKING-CHANGE:` line first, then the trailers, with no blank lines between them. To confirm Git reads the block, commit and run `git log -1 --format=%(trailers)`; it should list every line of the block.
 
@@ -151,13 +313,31 @@ These lines are an attribution convention; they don't promise that GitHub links 
 
 A pull request description is an engineering handoff, not a release note. It should give a reviewer everything needed to evaluate the whole change, including the important reasoning and validation from its commits, and it should stand on its own, so it can later be handed to an AI assistant to restore the full context. It doesn't need to repeat every commit.
 
+### Gather the evidence for a pull request
+
+A pull request description covers every commit on the branch, so read the whole branch, from its first commit; this part isn't a judgment call. Both views are needed:
+
+```bash
+git fetch origin
+git log -p --reverse origin/main..HEAD     # each commit, its message, and its own diff
+git diff --name-status origin/main...HEAD  # the list for Files Changed
+git diff origin/main...HEAD                # the net change the reviewer will see
+```
+
+The log shows how the work got there, including reasons, failures, and reversals. The diff shows what's left at the end. A description written from the diff alone loses the reasons, and one written from the log alone can describe something a later commit undid. The options for a hard-to-read diff are [the same as for a commit](#gather-the-evidence-first). In a fork, use `upstream` in place of `origin`.
+
+These are vital inputs, not the only ones: also read the linked issue, the test and check results, and what was decided along the way.
+
+### Writing the description
+
 The repository has two pull request templates, each explaining its sections with examples where they're filled in, so a contributor can follow them without this guide. The default, `.github/pull_request_template.md`, is short, for small changes. The detailed one, `.github/PULL_REQUEST_TEMPLATE/detailed.md`, is for substantial changes, and for every pull request an AI assistant prepares, because it's the full handoff a later reader needs; GitHub fills it in when `template=detailed.md` is added to the address of the page that opens the pull request, after a `?`, or after an `&` if the address already has a `?`. A few rules make both work:
 
 - **It's Markdown, not a commit message.** Each ordinary prose paragraph is a single unwrapped line, and lists, code blocks, and tables keep their structure.
 - **Fill in every section that applies.** For one that doesn't, write "Not applicable" and why; for something unresolved, write "TBD", what's missing, and who will resolve it. Type, scope, and platform checkboxes just mark what applies. Acceptance, test, and safety checkboxes are different: tick one only when its condition has been met on the revision under review, and explain any left unticked as failed, not run, or not applicable.
+- **Explain what you name.** Background comes before Why, and says what each repository, tool, or earlier decision mentioned later is, and how they're related, as [in a commit message](#the-body). The writer knows all of this, which is why it's easy to leave out.
 - **Keep validation performed separate from validation still needed**, and never claim a test that didn't happen.
-- **Check the commit range before writing it.** Fetch the main repository, then run `git log origin/main..HEAD --oneline` and `git diff --name-status origin/main...HEAD` on the feature branch (in a fork, use `upstream` in place of `origin`). The range must contain only the work expected for this pull request. `main` moving ahead isn't by itself a reason to rebase the branch: update it only when conflicts or checks require it, and only with the maintainer's approval, because it rewrites commits that may already have been reviewed.
-- **When reviewing an existing pull request, use its actual refs**, not your current checkout. Get its base and head SHAs from GitHub, fetch the head with `git fetch origin refs/pull/<number>/head`, check that it matches the reviewed head SHA, and use `git log <base-sha>..<head-sha> --oneline` and `git diff --name-status <base-sha>...<head-sha>`.
+- **Check the commit range before writing it.** Fetch the main repository, then run `git log origin/main..HEAD --oneline` and `git diff --name-status origin/main...HEAD` on the feature branch (in a fork, use `upstream` in place of `origin`). The range must contain only the work expected for this pull request. If `main` has moved, [rebase onto it](#rebasing-onto-main) first.
+- **When reviewing an existing pull request, use its actual refs**, not your current checkout. Get its base and head SHAs from GitHub, fetch both from the base repository (the head via its `refs/pull/NUMBER/head` ref), check that both match the reviewed SHAs, and read the full log with patches and the net diff as above using those exact SHAs.
 - **Link issues.** "Closes #12" closes the issue when the pull request merges into `main`; "Related to #12" only links it.
 
 Opening or materially editing a pull request on the maintainer's behalf needs approval, like a commit.
@@ -186,9 +366,9 @@ Merges into `main` happen on GitHub, because the ruleset allows nothing else. Th
 
    It must be open, not a draft, target `main`, have the approved head and base, and pass its required check. If either SHA differs from the approval, stop and ask again, and don't run any other merge in between. (`--match-head-commit`, below, protects only the head; nothing on the command line can lock the base.)
 
-   Then work out the result the merge will produce. Fetch `main` and the pull request's head and check them against the approved SHAs. In a throwaway worktree at the approved base, run `git cherry-pick <approved-base-sha>..<approved-head-sha>`, which replays the commits the way a rebase merge does, and stop if it reports a conflict. Record the resulting tree with `git rev-parse HEAD^{tree}`, and review it with `git diff <approved-base-sha> HEAD` and `git diff --name-status <approved-base-sha> HEAD`. A squash merge produces the same tree.
+   Then work out the result the merge will produce. Fetch `main` and the pull request's head and check them against the approved SHAs. The approved base must be an ancestor of the approved head, with no merge commits in the pull request range; otherwise stop and rebase before requesting approval again. In a throwaway worktree at the approved base, run `git cherry-pick <approved-base-sha>..<approved-head-sha>`, which replays the commits the way a rebase merge does, and stop if it reports a conflict. Record the resulting tree with `git rev-parse HEAD^{tree}`, and review it with `git diff <approved-base-sha> HEAD` and `git diff --name-status <approved-base-sha> HEAD`. A squash merge produces the same tree.
 
-   The passing CI runs must have tested this tree, not just the head, and must actually have run, not just shown a skipped or neutral result. When the branch already starts at the current `main`, the head's own tree is the result. Otherwise, if CI hasn't tested the current combination, run the checks in the throwaway worktree and record that as local validation; the GitHub checks must still pass.
+   The passing CI runs must have tested this tree, not just the head, and must actually have run, not just shown a skipped or neutral result. When the branch already starts at the current `main`, the head's own tree is the result. If the GitHub checks have not tested the current combination, stop and start a fresh run for the rebased branch. Local validation is useful but cannot replace the required GitHub results.
 
 2. **For a squash merge, split the approved message** into its subject and a body-only file, because `gh pr merge` takes them separately, and passing the whole message as the body would repeat the subject. Work on bytes, so nothing converts LF to CRLF, and reject a malformed file rather than repairing it after approval. Run this from the repository's root folder; every approved message, body file, set of release notes, and review packet stays in the ignored `.local/` folder, never staged.
 
@@ -263,19 +443,11 @@ The repository is public, and everything pushed to it stays visible, including c
 
 ## Repository protection
 
-`main` is protected by a GitHub ruleset that:
+The repository's GitHub settings, its rulesets included, are kept in `.github/settings/` and applied by a script, as [docs/repository-setup.md](docs/repository-setup.md) describes.
 
-- requires a pull request for every change, with no bypass for anyone, including the maintainer;
-- blocks force pushes and branch deletion;
-- requires a linear history, so `main` never contains merge commits;
-- allows rebase merges, and squash merges for the branches the maintainer chooses to squash; merge commits are turned off;
-- requires zero approving reviews while there's a single maintainer, because GitHub doesn't let a pull request's author approve it. The maintainer's approval is still mandatory; it just isn't recorded as a GitHub review;
-- requires the single `all checks` status check, once it exists;
-- requires all review conversations to be resolved before merging.
+See [What is applied](docs/repository-setup.md#what-is-applied) for the exact protections, including the separate CodeQL rule, protected tags, and Copilot review. No approval count is required while there is a single maintainer, because GitHub doesn't let a pull request's author approve it; the maintainer's explicit approval is still mandatory.
 
-A second ruleset protects **release tags**, matching `v*`: nobody can update or delete one, and only the maintainer can create one, because a published tag is what the release was built from.
-
-Leave **"Require branches to be up to date before merging" off.** It makes GitHub ask for the feature branch to be updated before every merge, which rewrites or adds to commits that have already been reviewed; instead, the combined result is checked just before merging, as described above. Don't use a merge queue or auto-merge. GitHub's automatic deletion of merged branches is on. GitHub Copilot may review pull requests automatically; that's advice, not a gate.
+**Branches must be rebased onto the current `main` before merging.** GitHub's strict status check requires up-to-date branches but does not itself prove the contributor used rebase rather than merging the base. Check the history, rebase if necessary, let CI run again, and approve the new head. Don't use a merge queue or auto-merge. Merged branches are kept: GitHub's automatic deletion is off. Copilot review is advice, not a gate.
 
 ### One required check
 
@@ -286,13 +458,13 @@ So the workflow always starts, and the skipping happens inside it. A first job r
 A few things can still leave `all checks` pending or missing, and none is a pass:
 
 - **A skip instruction**, such as `[skip ci]` in a commit message, stops the workflow from running at all. Never use one in this repository.
-- **A first-time contributor's pull request from a fork** waits until the maintainer approves its workflow run in the Actions tab. Approve it only after reading what the pull request changes in `.github/workflows/` and `tools/`, because the checks run the pull request's own versions of them.
+- **A first-time contributor's pull request from a fork** may wait until the maintainer approves its workflow run in the Actions tab, depending on the repository settings. Approve it only after reading what the pull request changes in `.github/workflows/` and `tools/`, because the checks run the pull request's own versions of them.
 - **A merge conflict, or an invalid workflow file**, stops GitHub from running the checks; fix it and push again.
 - **A cancelled or timed-out run.** Every job has a time limit, so a stuck one ends instead of holding the pull request; rerun the newest run once the cause is fixed.
 
-The checks test the pull request as GitHub merges it with `main` at the time they run. The ruleset doesn't require the branch to be up to date, so if `main` or the pull request's branch moves on after the approved run, the maintainer stops before merging. **Re-running the old run proves nothing new**: a re-run reuses the commits of the event that started it. Instead, get a new pull request run on the current merge, by pushing to the branch with the contributor's agreement or by closing and reopening the pull request, check its base and head, and approve again. CI's first job also stops a run whose merge commit isn't built on its base. A manual run from the Actions tab tests the branch it's started on, not the pull request's merge. With up-to-date checks left off, this is a step the maintainer takes, not something GitHub enforces.
+The checks test the pull request as GitHub merges it with `main` at the time they run. If `main` or the pull request's branch moves on after the approved run, the maintainer stops before merging. **Re-running the old run proves nothing new**: a re-run reuses the commits of the event that started it. Instead, [rebase the branch onto `main`](#rebasing-onto-main) and push it, with the contributor's agreement if it's theirs, which starts a new run; check its base and head, and approve again. CI's first job also stops a run whose merge commit isn't built on its base. A manual run from the Actions tab tests the branch it's started on, not the pull request's merge.
 
-The required check is switched on only after the workflow that reports it has run successfully on a real pull request; switching it on earlier would block the first pull request. Until then, checks are reported as not yet available, never as passed.
+The required check is switched on only after it has passed on `main`, which the setup commit's own push makes happen; the settings script refuses to run before then. Requiring a check that never passes would block every pull request. Until then, checks are reported as not yet available, never as passed.
 
 ### Supply-chain rules for the workflows
 
@@ -300,8 +472,8 @@ The automated checks and releases are part of what users trust, so every workflo
 
 - **Actions are pinned to full commit SHAs**, with the version in a comment beside each, such as `actions/checkout@<sha> # v7.0.1`. A tag can be moved to different code after it's been reviewed; a commit SHA can't.
 - **Least privilege.** Each workflow sets `permissions: contents: read` at the top, and a job gets more only when it needs it, such as `id-token: write` for publishing or `security-events: write` for CodeQL. Checkouts use `persist-credentials: false`. No job has secrets, and contributed code is never run in a privileged `pull_request_target` workflow.
-- **Code scanning.** The template doesn't turn on CodeQL; the repository tools are linted and tested instead. When a language's first project is added, the maintainer turns on CodeQL if it supports the language (it doesn't support PowerShell, whose analyzer and tests cover it), on every pull request and on a weekly schedule, and lists it under [CI jobs](#ci-jobs).
-- **Dependabot** proposes updates for the pinned actions and the dependencies as ordinary pull requests, which go through the same review and checks. It never merges anything itself. Once a week, each ecosystem's minor and patch updates arrive together in one grouped pull request; a major update opens on its own, and a security update, once they're turned on in the repository's settings, opens as soon as it's found. It can't see three kinds of pin, which the maintainer raises by hand: the commit of a tool that a workflow checks out, such as unwrap-markdown; PowerShell modules; and the Copier version in commands. It writes its own commit subjects, which may not follow this guide's capitalization; the maintainer squash-merges its pull requests and corrects the subject then.
+- **Code scanning.** CodeQL runs from its own workflow, `.github/workflows/codeql.yml`, on every pull request, documentation-only ones and those from forks included, and its results are required separately from `all checks`. CodeQL's default setup stays off, because it doesn't scan pull requests from forks, and they would wait forever. CodeQL doesn't support PowerShell, whose analyzer and tests cover it.
+- **Dependabot** proposes updates for the pinned actions and the dependencies as ordinary pull requests, which go through the same review and checks. It never merges anything itself. Once a week, each ecosystem's minor and patch updates arrive together in one grouped pull request; a major update opens on its own, and a security update opens as soon as it's found. It can't see three kinds of pin, which the maintainer raises by hand: the commit of a tool that a workflow checks out, such as unwrap-markdown; PowerShell modules; and the Copier version in commands. It writes its own commit subjects, which may not follow this guide's capitalization; the maintainer squash-merges its pull requests and corrects the subject then.
 - **Locked dependencies.** CI installs exactly what the lockfiles record, so a check can't pass with a different set of packages than the one that was reviewed.
 - **Trusted publishing with provenance.** When a repository publishes a package, it publishes without stored tokens, and the package carries a signed record of the workflow run and commit it was built from, so anyone can check that a published version came from this repository's tagged commit.
 
@@ -309,11 +481,11 @@ The automated checks and releases are part of what users trust, so every workflo
 
 Every new repository starts from the maintainer's repository template, generated with [Copier](https://copier.readthedocs.io/), which answers a few questions, such as the repository's name and whether it holds code or documentation, and writes the documents, settings, and CI workflow every repository shares. The template's README has the exact commands.
 
-A new repository can't be protected until it has a commit, so its first commit is the one exception to "nobody commits directly to `main`": a setup commit holding exactly what Copier generated, including `.copier-answers.yml`, which records the template version and the answers so later updates can be applied. The maintainer approves the setup commit's files and message, it's pushed straight to `main`, and the rulesets are turned on and checked before any other work. This never permits a later direct push.
+A new repository can't be protected until it has a commit, so its first commit is the one exception to "nobody commits directly to `main`": a setup commit holding exactly what Copier generated, including `.copier-answers.yml`, which records the template version and the answers so later updates can be applied. The maintainer approves the setup commit's files and message, it's pushed straight to `main`, and the settings are applied and checked, as [docs/repository-setup.md](docs/repository-setup.md) describes, before any other work. This never permits a later direct push.
 
-Everything after the setup commit, including filling in the "This repository" sections, the development configuration, and the first code, arrives through pull requests, so CI checks it before it lands. The setup commit's own push runs the CI workflow once, which shows the `all checks` job reporting before the ruleset requires it. The setup phase ends when the first content, with its locked environment where it has one, has passed all of its checks in CI. Until then, each change is approved explicitly, and any check that can't run yet is reported as unavailable, with the reason. Never create a meaningless test just to make an empty repository look healthy.
+Everything after the setup commit, including filling in the "This repository" sections, the development configuration, and the first code, arrives through pull requests, so CI checks it before it lands. The setup commit's own push runs the CI workflow once, which shows the `all checks` job passing before the ruleset requires it. The setup phase ends when the first content, with its locked environment where it has one, has passed all of its checks in CI. Until then, each change is approved explicitly, and any check that can't run yet is reported as unavailable, with the reason. Never create a meaningless test just to make an empty repository look healthy.
 
-**Test the protection before relying on it.** In a throwaway repository with the same rulesets, open a feature pull request with two commits and rebase-merge it, squash-merge a second one, then push a release tag. Check that the commits arrive on `main` with their messages unchanged and the history stays linear, that the checks report, and that a direct push to `main`, a merge-commit merge, a force push, and deleting or moving the tag are all refused. Then check that the real repository has the same rulesets before its first normal change. Never create test commits or tags in the real repository just to prove the settings work. The throwaway test can be reused for any repository with the same settings.
+**Test the protection before relying on it.** Follow the [hosted trial in the repository setup guide](docs/repository-setup.md#verify-the-hosted-behavior). Never create test commits or tags in the real repository just to prove the settings work.
 
 ## Updating from the template
 
@@ -321,13 +493,13 @@ When the template improves, the maintainer brings the change into each repositor
 
 ```bash
 git status --porcelain              # must print nothing
-git switch -c chore/template-update origin/main
+git switch -c chore/template-update-2026-01-31 origin/main
 uvx copier@9.19.1 update --defaults --vcs-ref <template-tag>
 git status --short                  # what was added, changed, deleted, or left unmerged
 git diff
 ```
 
-Always name the template release with `--vcs-ref`, and use the Copier version the template's README names, so updates use the release of Copier the template was tested with. Review the whole result, deletions included, not just the files you expected to change. If an update goes wrong, throw the branch away and start again from `main`; never use `copier recopy`, which regenerates the files and discards this repository's changes.
+Use a new unique branch name on every update, including after a successful one. Always name the template release with `--vcs-ref`, and use the Copier version the template's README names, so updates use the release of Copier the template was tested with. Review the whole result, deletions included, not just the files you expected to change. If an update goes wrong, keep the abandoned branch and start again from `main` on a new uniquely named branch; never use `copier recopy`, which regenerates the files and discards this repository's changes.
 
 `--defaults` keeps the recorded answers; leave it out to answer the questions again, for example after a new question is added. Where the template and this repository both changed the same lines, Copier leaves Git-style conflict markers in the file, between `<<<<<<< before updating` and `>>>>>>> after updating`, and Git lists the file as unmerged; resolve each one by hand, and never commit a file that still has them. The usual case is a "This repository" section filled in here whose fill-in note the template has reworded: keep this repository's text. Then run every check, and describe the update in the commit message: the template versions it moves between, what changed, and how each conflict was resolved. Never edit `.copier-answers.yml` by hand; Copier rewrites it.
 
@@ -374,6 +546,11 @@ This is the easiest trap, because it looks like a proper message: it has every s
 ```text
 fix(python): round halfway values in toFixed as V8 does
 
+TL;DR
+-----
+
+Fixes toFixed.
+
 Summary
 -------
 
@@ -387,6 +564,11 @@ M  python/src/example_charts/number_format.py
 M  cases/to-fixed-cases.json
 A  python/tests/test_number_format_to_fixed.py
 M  CHANGELOG.md
+
+Background
+----------
+
+The Python and TypeScript packages should give the same labels.
 
 Why
 ---
@@ -429,6 +611,13 @@ This is the standard to aim for when a change can affect what people's charts lo
 ```text
 fix(python): round halfway values in toFixed as V8 does
 
+TL;DR
+-----
+
+Python charts now round numbers exactly halfway between two results up,
+as JavaScript does, so 2.5 is labeled "3" and not "2". Some labels in
+existing charts will change.
+
 Summary
 -------
 
@@ -446,6 +635,19 @@ M  python/src/example_charts/number_format.py
 M  cases/to-fixed-cases.json
 A  python/tests/test_number_format_to_fixed.py
 M  CHANGELOG.md
+
+Background
+----------
+
+This library draws charts from a template, and has two packages, one
+in TypeScript and one in Python. Neither is built on the other, but
+both must draw the same chart from the same template. The shared cases
+in cases/ are inputs with their expected results, and both packages'
+tests run them.
+
+toFixed is the JavaScript function that writes a number with a set
+number of digits. The TypeScript package calls the real one. Python
+has none, so the Python package has its own version, to_fixed.
 
 Why
 ---
@@ -540,7 +742,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 ### Good example: a small change
 
-A small change still explains why, just briefly. Sections that would only say "nothing" are left out:
+A small change still explains why, just briefly. Sections that would only say "nothing" are left out, and the Summary is short enough to need no TL;DR:
 
 ```text
 docs(python): say which Python versions the package supports
@@ -583,13 +785,15 @@ Co-Authored-By: ChatGPT <noreply@openai.com>
 3. If it breaks documented behavior, does it have both the `!` and a `BREAKING-CHANGE:` line, spelled with a hyphen, in the footer block?
 4. Does Files Changed list every file?
 5. Could someone understand the change from the message alone?
-6. Did every check listed under Testing actually happen?
-7. Is the body wrapped at about 80 columns, with no paths or commands broken?
-8. Does the footer block hold the AI trailer if an AI was involved, every human co-author, no session links or private data, and no blank lines inside it?
-9. For a squash, does it keep everything that still matters from the pull request and its commits, and everyone's credit?
-10. Is it going to the right place: a feature branch, reaching `main` only through a pull request?
-11. Have the author, committer, and every trailer been checked for private email addresses?
-12. Has the maintainer approved this exact text and the action it's for?
+6. Does the TL;DR make sense to a person who reads nothing else?
+7. Does Background explain every repository, tool, and earlier decision the message names, and how they're related?
+8. Did every check listed under Testing actually happen?
+9. Is the body wrapped at about 80 columns, with no paths or commands broken?
+10. Does the footer block hold the AI trailer if an AI was involved, every human co-author, no session links or private data, and no blank lines inside it?
+11. For a squash, does it keep everything that still matters from the pull request and its commits, and everyone's credit?
+12. Is it going to the right place: a feature branch, reaching `main` only through a pull request?
+13. Have the author, committer, and every trailer been checked for private email addresses?
+14. Has the maintainer approved this exact text and the action it's for?
 
 # Part 2: This repository
 
@@ -622,7 +826,7 @@ Add any narrower scopes the repository needs. For example: `fix(python): round h
 {% endif %}
 ## CI jobs
 
-Every check runs from one workflow, `.github/workflows/ci.yml`, on every pull request into `main`, every push to `main`, and on demand. Its first job, **decide which checks run**, checks the repository's layout against its template answers and fails on any contradiction, then decides which language jobs the change affects: a language's job runs when its project is in place and the change touches its folder, or any file outside the language folders that isn't Markdown. Run by hand from the Actions tab, every project's job runs.
+Every check except the CodeQL security scan runs from one workflow, `.github/workflows/ci.yml`, on every pull request into `main`, every push to `main`, and on demand. Its first job, **decide which checks run**, checks the repository's layout against its template answers and fails on any contradiction, then decides which language jobs the change affects: a language's job runs when its project is in place and the change touches its folder, or any file outside the language folders that isn't Markdown. Run by hand from the Actions tab, every project's job runs.
 
 - **markdown**, on every change: unwrap-markdown's `--check` and the trailing-whitespace check on every tracked Markdown file except those listed in `.unwrapignore`, and the link check on every tracked Markdown file.
 - **repository tools**, on every change: the tools' own Ruff, mypy, and pytest checks{% if 'csharp' in languages %}, and the settings-guide synchronizer's `--check`{% endif %}.
@@ -635,7 +839,7 @@ The final `all checks` job is the one required check (see [One required check](#
 {% if repo_kind == "documentation" %}
 In this repository the markdown job is the one that matters most{% if languages %}; a language's job is skipped until its folder holds a project{% else %}: it has no language jobs{% endif %}.
 {% else %}
-> **This repository:** list the supported versions each language job tests, and any job added for this project, such as CodeQL for the languages it uses.
+> **This repository:** list the supported versions each language job tests, and any job added for this project.
 {% endif %}
 ## Releasing
 {% if repo_kind == "documentation" %}
@@ -669,11 +873,11 @@ Then present the commit SHA and its tree, the CI result for that commit, the ver
 git tag -a v0.1.0 <release-commit-sha> -m "v0.1.0"
 git cat-file -p refs/tags/v0.1.0
 git rev-parse "refs/tags/v0.1.0^{commit}"
-git push origin refs/tags/v0.1.0
+git push --no-follow-tags origin refs/tags/v0.1.0
 git ls-remote --tags origin refs/tags/v0.1.0 "refs/tags/v0.1.0^{}"
 ```
 
-`git cat-file` shows the tagger identity to check before pushing. Record the tag's own SHA (`git rev-parse refs/tags/v0.1.0`) and the commit it points to; the remote listing must show both, with the commit matching the release commit. Never silently retry a step that may already have succeeded on GitHub. Never move, overwrite, or reuse a published tag; make a new release instead. If a step fails, report what has already happened.
+`git cat-file` shows the tagger identity to check before pushing. Record the tag's own SHA (`git rev-parse refs/tags/v0.1.0`) and the commit it points to; the remote listing must show both, with the commit matching the release commit. Never silently retry a step that may already have succeeded on GitHub. Never move, overwrite, or reuse a published tag; make a new release instead. The only exception is the last resort in [If anything changes](#if-anything-changes). If a step fails, report what has already happened.
 
 ### Publishing the packages
 
@@ -718,11 +922,11 @@ Then present the commit SHA and its tree, the CI result for that commit, the ver
 git tag -a v0.1.0 <release-commit-sha> -m "v0.1.0"
 git cat-file -p refs/tags/v0.1.0
 git rev-parse "refs/tags/v0.1.0^{commit}"
-git push origin refs/tags/v0.1.0
+git push --no-follow-tags origin refs/tags/v0.1.0
 git ls-remote --tags origin refs/tags/v0.1.0 "refs/tags/v0.1.0^{}"
 ```
 
-`git cat-file` shows the tagger identity to check before pushing. Record the tag's own SHA (`git rev-parse refs/tags/v0.1.0`) and the commit it points to; the remote listing must show both, with the commit matching the release commit. Never silently retry a step that may already have succeeded on GitHub. Never move, overwrite, or reuse a published tag; make a new release instead. If a step fails, report what has already happened.
+`git cat-file` shows the tagger identity to check before pushing. Record the tag's own SHA (`git rev-parse refs/tags/v0.1.0`) and the commit it points to; the remote listing must show both, with the commit matching the release commit. Never silently retry a step that may already have succeeded on GitHub. Never move, overwrite, or reuse a published tag; make a new release instead. The only exception is the last resort in [If anything changes](#if-anything-changes). If a step fails, report what has already happened.
 
 ### Publishing the packages
 

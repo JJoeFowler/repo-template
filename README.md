@@ -20,10 +20,10 @@ git init --initial-branch=main
 git add --all
 git commit   # the setup commit: the maintainer approves its files and message first
 git remote add origin https://github.com/JJoeFowler/<repository-name>.git
-git push --set-upstream origin main
+git push --no-follow-tags --set-upstream origin main
 ```
 
-The setup commit is the one commit pushed straight to `main`; the generated commit message guide's "Setting up a new repository" section explains why, and what to turn on before any other work.
+The setup commit is the one commit pushed straight to `main`; the generated commit message guide's "Setting up a new repository" section explains why. Once its `all checks` job passes, apply the GitHub settings as the generated `docs/repository-setup.md` describes, before any other work.
 
 | Question | What it's for | Default |
 |----------|---------------|---------|
@@ -52,10 +52,11 @@ The setup commit is the one commit pushed straight to `main`; the generated comm
 | `AGENTS.md`, `CLAUDE.md`, `AGENTS_MAINTAINER.md` | Instructions for AI assistants working in the repository, and the extra rules for one working on the maintainer's behalf. |
 | `README.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `LICENSE` | The usual community files, ready to fill in. |
 | `.github/` | The CI workflow, Dependabot's configuration, the issue forms, the two pull request templates (a short default and a detailed one for substantial and AI-prepared changes), and CODEOWNERS. |
+| `.github/settings/`, `docs/repository-setup.md` | The GitHub settings and rulesets, applied by a script in `tools/`, and the steps to do in the browser. |
 | `.editorconfig`, `.gitattributes`, `.gitignore` | Encoding, line endings, and indentation, and what Git ignores. With C#, the `.editorconfig` also holds every C# formatting, naming, and analyzer setting. |
 | `stylecop.json`, `eng/CodeStyle/Team.DotSettings` | With C# only, the rest of its tooling: StyleCop's settings, and the ReSharper and Rider member layout and cleanup profile. |
 | `.unwrapignore` | The list of Markdown files exempt from the unwrap check, empty to start with. |
-| `tools/` | The repository's own development tools, with a locked environment: the Markdown check (unwrapped paragraphs, trailing spaces, and links), the script that decides which CI jobs run and checks the repository against its answers, and, with PowerShell, the script that lints and tests it, and, with C#, the settings-guide synchronizer. |
+| `tools/` | The repository's own development tools, with a locked environment: the Markdown check (unwrapped paragraphs, trailing spaces, and links), the script that applies the GitHub settings, the script that decides which CI jobs run and checks the repository against its answers, and, with PowerShell, the script that lints and tests it, and, with C#, the settings-guide synchronizer. |
 | `python/`, `typescript/`, `csharp/`, `powershell/` | One folder for each language chosen, holding a short README until its project is added. |
 | `content/` | Documentation repositories only: the writing and notes the repository exists to hold, starting with `content/session-notes/`. |
 
@@ -91,11 +92,11 @@ To add a language the repository wasn't made with, update with a new languages a
 
 ## Updating a repository from the template
 
-In a repository made from the template, from a clean checkout, on a feature branch:
+In a repository made from the template, from a clean checkout, on a new feature branch, named with the date because branches are never deleted:
 
 ```bash
 git status --porcelain     # must print nothing
-git switch -c chore/template-update origin/main
+git switch -c chore/template-update-2026-01-31 origin/main
 uvx copier@9.19.1 update --defaults --vcs-ref <template-tag>
 git status --short         # review additions, changes, deletions, and unmerged files
 git diff
@@ -107,6 +108,8 @@ Copier compares the template version recorded in `.copier-answers.yml` with the 
 
 A shared file a repository deletes stays deleted, even when the template later changes it. The template's tests check both behaviors.
 
+An update changes files only, never the settings on GitHub. When it changes the settings files, preview and apply them separately, as the generated `docs/repository-setup.md` describes.
+
 **The Copier version.** The template is tested with Copier 9.19.1, which `_min_copier_version` requires, and every command here pins it with `uvx copier@9.19.1`, so an update gives the same result whenever it's run. Moving to a newer Copier is a template change like any other: raise the version in `copier.yml`, the commands, and the template's own lockfile together, and release it.
 
 ## Changing the template
@@ -116,7 +119,7 @@ Suggestions and fixes from anyone are welcome: [CONTRIBUTING.md](CONTRIBUTING.md
 - **Record the change** in [CHANGELOG.md](CHANGELOG.md), saying what a repository gets when it updates, and anything to do by hand.
 - **Release it with a tag**, `vMAJOR.MINOR.PATCH`, on `main`. Repositories update to a tag, never to an arbitrary commit, so every repository's `.copier-answers.yml` names a release whose contents are known. A change that needs repositories to do something by hand, such as a renamed file or a new question, raises the minor version while the template is `0.x`.
 - **Keep the fill-in notes stable.** A repository replaces each "This repository" note with its own text, so rewording a note makes every such repository's next update stop on a conflict there. Change a note only when its guidance really changes.
-- **Keep the pinned actions current.** Dependabot proposes updates for the actions in this repository's own workflow, `.github/workflows/template.yml`, but can't see `template/.github/workflows/ci.yml.jinja`; update the same actions' pins there in the same pull request, so new repositories start current. Each repository's own Dependabot also proposes these updates; when it has taken the same version, `copier update` sees an identical change and merges it without a conflict. Dependabot can't see four other things, which are updated by hand: the python-text-tools commit, which appears in both workflows and in the generated CONTRIBUTING.md's command; the PowerShell module versions in `tools/ci/Test-PowerShellProject.ps1`; the Copier version in the commands; and `template/tools/uv.lock`, whose project file is a `.jinja` template Dependabot doesn't recognize. `.github/dependabot.yml` says how to update that lockfile.
+- **Keep the pinned actions current.** Dependabot proposes updates for the actions in this repository's own workflow, `.github/workflows/template.yml`, but can't see the workflows in `template/.github/workflows/`; update the same actions' pins there in the same pull request, and check for a newer CodeQL action, which only `codeql.yml` uses, so new repositories start current. Each repository's own Dependabot also proposes these updates; when it has taken the same version, `copier update` sees an identical change and merges it without a conflict. Dependabot can't see four other things, which are updated by hand: the python-text-tools commit, which appears in both workflows and in the generated CONTRIBUTING.md's command; the PowerShell module versions in `tools/ci/Test-PowerShellProject.ps1`; the Copier version in the commands; and `template/tools/uv.lock`, whose project file is a `.jinja` template Dependabot doesn't recognize. `.github/dependabot.yml` says how to update that lockfile.
 - **Only the kind and the languages decide which files exist**: the kind adds `content/`, and each language its own files. Every other question may change what a file says, not whether it exists, so a repository never loses a shared file because of an answer. A new question added in a later release needs a default, so `copier update --defaults` can answer it for every existing repository.
 
 Files that need the answers end in `.jinja`, and Copier renders them with [Jinja](https://jinja.palletsprojects.com/); every other file is copied as it is. A language's own files and folders have names such as `{% if 'csharp' in languages %}csharp.md{% endif %}`, which render to nothing, and so aren't created, when the language isn't chosen. `ci.yml.jinja` is rendered too, to hold only the chosen languages' jobs; GitHub Actions' own `${{ }}` expressions sit inside `{% raw %}` blocks there, so Jinja leaves them alone.

@@ -4,6 +4,19 @@ All notable changes to the template are recorded here, for the maintainer decidi
 
 ## [Unreleased]
 
+### Added
+
+- Every repository gets its GitHub settings as files: `.github/settings/rulesets.json` and `repository.json`, `tools/github/apply_settings.py` to apply them, and `docs/repository-setup.md`. The script previews by default and reads the settings back after applying. **To do by hand after updating:** preview, reconcile existing protection, then apply, as `docs/repository-setup.md` describes.
+- A CodeQL workflow, `.github/workflows/codeql.yml`, scans every pull request, including those from forks, which CodeQL's default setup leaves out. **To do by hand after updating:** remove any other CodeQL workflow. Applying the settings turns default setup off and switches this workflow on; GitHub switches the workflow off whenever default setup is turned on.
+- A commit message starts with a TL;DR, one to three sentences for a person who reads nothing else, and has a Background section before Why, which explains everything the message names and how it all fits together. The detailed pull request template gets the same Background section.
+- The commit message guide says how to gather evidence before writing a commit message or a pull request description, and the detailed pull request template and `AGENTS.md` point to it.
+
+### Changed
+
+- The protection the commit message guide describes: a pull request's branch is rebased onto `main` and must be up to date before merging, an approval is dismissed by a new push, CodeQL's analysis of `main` is checked before its results are required, and no branch is deleted, merged ones included, unless it has first been archived under an `archive/` tag, which a new ruleset protects.
+- Every rebase starts with a local copy of the branch, which is kept and never pushed. The rebase stops if the branch on GitHub holds commits the copy doesn't, and the push names both the reviewed commit it sends and the exact commit it may replace. Git settings that would move the saved copy or publish extra tags are switched off for these commands.
+- Rewriting `main` or moving a tag is a last resort that needs the maintainer's explicit approval, such as for a pushed secret, where the guide said it's never done.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added
