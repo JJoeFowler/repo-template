@@ -15,19 +15,35 @@ import importlib.util
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Final
 
 import pytest
 
 # The tool is a standalone script, not an installed package, so the tests load it from
 # its file, the same way it runs.
-TOOL_PATH = Path(__file__).resolve().parents[1] / "check_markdown.py"
+TOOL_PATH: Final = Path(__file__).resolve().parents[1] / "check_markdown.py"
 _SPECIFICATION = importlib.util.spec_from_file_location("check_markdown", TOOL_PATH)
 if _SPECIFICATION is None or _SPECIFICATION.loader is None:
     raise ImportError(name=TOOL_PATH.stem, path=str(TOOL_PATH))
+
 check_markdown = importlib.util.module_from_spec(_SPECIFICATION)
 sys.modules["check_markdown"] = check_markdown
 _SPECIFICATION.loader.exec_module(check_markdown)
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the computer's own Git settings away from every test.
+
+    A developer's settings, such as signing every commit, would otherwise break the
+    repositories the tests make.
+    """
+    empty_configuration = tmp_path_factory.mktemp("git") / "empty-config"
+    empty_configuration.touch()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_configuration))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
 def make_repository(root: Path, files: dict[str, str]) -> Path:
@@ -48,6 +64,8 @@ def make_repository(root: Path, files: dict[str, str]) -> Path:
         file_path = root / relative_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(text, encoding="utf-8", newline="")
+
+    # S607: Git from PATH, as the script itself runs it.
     subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)  # noqa: S607
     subprocess.run(["git", "add", "--all"], cwd=root, check=True)  # noqa: S607
     return root.resolve()
@@ -94,7 +112,9 @@ def test_tracked_markdown_includes_odd_names_and_capital_extensions(
     Git's own ``*.md`` pathspec is case-sensitive, so it missed ``NOTES.MD``; and a
     name that starts with a hyphen or holds a space must come through intact.
     """
-    # Arrange: tracked Markdown files with awkward names, and a file that isn't one.
+    # Arrange: four Markdown files, each awkward in its own way: a leading hyphen, a
+    # capital extension, a space, and a hidden folder. The Python file is there so that
+    # listing everything would be wrong.
     root = make_repository(
         tmp_path,
         {
@@ -106,16 +126,24 @@ def test_tracked_markdown_includes_odd_names_and_capital_extensions(
         },
     )
 
-    # Act: list the tracked Markdown.
+    # Act: list the files the way every other check begins, since a file missed here is
+    # never checked at all.
     markdown_files, skipped_files = check_markdown.list_tracked_markdown(root)
 
-    # Assert: all four Markdown files, and nothing skipped.
-    assert markdown_files == sorted(
-        ["-h.md", "NOTES.MD", "with space.md", ".hidden/inside.md"]
-    )
+    # Assert: all four, with their names intact, in the sorted order the function
+    # promises, and nothing set aside.
+    assert markdown_files == [
+        "-h.md",
+        ".hidden/inside.md",
+        "NOTES.MD",
+        "with space.md",
+    ]
     assert skipped_files == []
 
 
+# The forms a pattern can take, each written as in .gitignore: a whole folder, one file,
+# a pattern with an exception, and a file saved with Windows line endings, whose extra
+# character must not become part of the name.
 @pytest.mark.parametrize(
     ("exclusion_text", "expected_exempt"),
     [
@@ -146,9 +174,10 @@ def test_exclusion_patterns_exempt_exactly_what_they_name(
 ) -> None:
     """Patterns mean what they'd mean in .gitignore; unlisted files are checked.
 
-    The last case matters most: a file the list doesn't name is always checked.
+    README.md matters most: no pattern names it, so it must always be checked.
     """
-    # Arrange: a repository with an exclusion file.
+    # Arrange: files that each pattern could wrongly catch or miss, together with this
+    # case's exclusion file. README.md is never named, so it must always be checked.
     root = make_repository(
         tmp_path,
         {
@@ -161,17 +190,22 @@ def test_exclusion_patterns_exempt_exactly_what_they_name(
     )
     markdown_files, _ = check_markdown.list_tracked_markdown(root)
 
-    # Act: split the files.
+    # Act: split the files into checked and exempt, which is all the exclusion file is
+    # for.
     checked_files, exempt_files = check_markdown.exempt_markdown_files(
         root, markdown_files
     )
 
-    # Assert: exactly the expected files are exempt, and everything else is checked.
+    # Assert: the exempt files are the expected ones, and the two groups together are
+    # the whole list. Without the second check, a file could be in neither group and go
+    # unnoticed.
     assert exempt_files == expected_exempt
     assert sorted(checked_files + exempt_files) == markdown_files
     assert "README.md" in checked_files
 
 
+# Three entries that look harmless: one that doesn't say why, one for a file that is
+# gone, and one with a space in front, which Git takes as part of the name.
 @pytest.mark.parametrize(
     ("exclusion_text", "expected_message"),
     [
@@ -190,13 +224,16 @@ def test_bad_exclusion_entries_are_refused(
     A leading space is part of a Git pattern, so " README.md" once passed the stale
     check and then exempted nothing; it's now refused outright.
     """
-    # Arrange: a repository whose exclusion file has the bad entry.
+    # Arrange: a repository with one file and an exclusion file whose only entry is the
+    # bad one, so nothing else can raise the error.
     root = make_repository(
         tmp_path, {"README.md": "# Readme\n", ".unwrapignore": exclusion_text}
     )
     markdown_files, _ = check_markdown.list_tracked_markdown(root)
 
-    # Act and Assert: the split raises an error naming the problem.
+    # Act and Assert: splitting the files raises the error made for this, and its
+    # message says which mistake it is. Ignoring the entry instead would leave someone
+    # believing that a file is exempt, or that it is checked.
     with pytest.raises(check_markdown.ExclusionFileError, match=expected_message):
         check_markdown.exempt_markdown_files(root, markdown_files)
 
@@ -207,7 +244,9 @@ def test_trailing_spaces_fail_outside_code_and_pass_inside(tmp_path: Path) -> No
     A backslash is the allowed way to break a line, and a code block's contents are
     examples, so neither is reported.
     """
-    # Arrange: a trailing-space break, a backslash break, and spaces inside a fence.
+    # Arrange: three line endings in one file: the banned two spaces, the allowed
+    # backslash, and two spaces inside a code block. Only the first is wrong, so a check
+    # that is too eager is caught as well.
     root = make_repository(
         tmp_path,
         {
@@ -223,10 +262,11 @@ def test_trailing_spaces_fail_outside_code_and_pass_inside(tmp_path: Path) -> No
         },
     )
 
-    # Act: check the file.
+    # Act: run the whitespace and link checks together, as the script does for a file.
     problems = problems_in(root, "note.md")
 
-    # Assert: only line 3, the two-space break, is reported.
+    # Assert: only line 3, with advice on what to write instead. A search for spaces at
+    # the end of a line would report line 8 too, which is inside the code block.
     assert problems == [
         "3: ends in whitespace; for a line break, end the line with a backslash"
     ]
@@ -237,10 +277,11 @@ def test_links_follow_commonmark_and_github_anchor_numbering(tmp_path: Path) -> 
 
     A destination with balanced parentheses is read whole, so a missing file named
     that way is reported; a link inside an HTML comment isn't a link; and the third
-    "Foo" heading's anchor is "foo-2", because "foo-1" is taken by the heading "Foo-1".
+    heading, the second "Foo", gets "foo-2", because "foo-1" is taken by the heading
+    "Foo-1".
     """
-    # Arrange: GitHub's numbering case, a commented-out link, a broken link with
-    # parentheses, and an HTML anchor.
+    # Arrange: one page with each case the older checker got wrong, and an HTML anchor.
+    # All but one are fine, so the page as a whole should give a single problem.
     root = make_repository(
         tmp_path,
         {
@@ -254,13 +295,19 @@ def test_links_follow_commonmark_and_github_anchor_numbering(tmp_path: Path) -> 
         },
     )
 
-    # Act: check the file.
+    # Act: check the page as the script does, so that finding the links and numbering
+    # the headings are tested together.
     problems = problems_in(root, "page.md")
 
-    # Assert: only the parenthesized destination is reported.
+    # Assert: only the link whose file really is missing, with its whole name. A name
+    # cut at the first closing parenthesis, or a complaint about the comment or about
+    # foo-2, would show that an old mistake is back.
     assert problems == ["13: missing(foo).md: no such tracked file or folder"]
 
 
+# Links that work, in each form a writer may use, and links that don't, one for each
+# reason a link can fail. The website isn't visited: an outside site being down must not
+# fail CI.
 @pytest.mark.parametrize(
     ("link", "expected_problem"),
     [
@@ -315,10 +362,13 @@ def test_each_kind_of_link_is_checked_correctly(
 
     (root / "untracked.md").write_text("# Not added to Git\n", encoding="utf-8")
 
-    # Act: check the page.
+    # Act: check only the page with the link, so that every reported problem is about
+    # it.
     problems = problems_in(root, "page.md")
 
-    # Assert: no problem, or exactly the expected one.
+    # Assert: nothing, or exactly the expected message with its line. Comparing the
+    # whole list shows that a good link isn't reported and that a bad one is reported
+    # once.
     assert problems == ([] if expected_problem is None else [expected_problem])
 
 
@@ -350,10 +400,13 @@ def test_html_anchors_stay_out_of_heading_numbering_and_comments_define_none(
         },
     )
 
-    # Act: check the file.
+    # Act: check the page as the script does, because the headings and the HTML anchors
+    # only meet when the two are put together.
     problems = problems_in(root, "page.md")
 
-    # Assert: the heading and the exact custom anchor resolve; the other four don't.
+    # Assert: the first line of links works, and the other four are reported. Each of
+    # the four stands for one wrong idea: numbering headings after custom anchors,
+    # reading comments, taking any id-like attribute, and ignoring capitals.
     assert problems == [
         "13: #foo-1: no heading or anchor named that",
         "15: #phantom: no heading or anchor named that",
@@ -362,6 +415,9 @@ def test_html_anchors_stay_out_of_heading_numbering_and_comments_define_none(
     ]
 
 
+# Nothing wrong, a formatting problem in the first batch, and the same followed by a
+# crash. The crash comes second on purpose, since that is the order in which it was
+# hidden.
 @pytest.mark.parametrize(
     ("batch_statuses", "expected_status"),
     [
@@ -381,24 +437,31 @@ def test_unwrap_tool_failure_takes_priority_over_formatting(
     Status 3 means a file needs unwrapping; any other failure means the tool didn't
     run properly, which the caller reports differently.
     """
-    # Arrange: two batches of files, and a stand-in for subprocess that returns the
-    # given statuses in turn.
+    # Arrange: batches of one file, so that two files make two runs, and a stand-in that
+    # ends with this case's statuses in turn. The real tool can't be made to crash on
+    # request.
     monkeypatch.setattr(check_markdown, "UNWRAP_BATCH_SIZE", 1)
     remaining_statuses = list(batch_statuses)
 
     def return_next_status(
-        command: list[str], **_: Any
+        command: list[str], **_: object
     ) -> subprocess.CompletedProcess[str]:
+        """Stand in for ``subprocess.run``: end with the next status, and run nothing.
+
+        A third run would raise IndexError, so an unexpected extra one fails the test.
+        """
         return subprocess.CompletedProcess(command, remaining_statuses.pop(0))
 
     monkeypatch.setattr(check_markdown.subprocess, "run", return_next_status)
 
-    # Act: run unwrap-markdown on two files, one per batch.
+    # Act: run the tool over both files, because the mistake is in how the results of
+    # several runs are put together.
     exit_status = check_markdown.run_unwrap_markdown(
         tmp_path, Path("unwrap_markdown.py"), ["a.md", "b.md"]
     )
 
-    # Assert: the expected overall status.
+    # Assert: the one status that describes the whole. Reporting the first problem would
+    # give 3 in the last case, and a crash would be shown as a formatting problem.
     assert exit_status == expected_status
 
 
@@ -416,19 +479,23 @@ def test_unwrap_markdown_gets_every_checked_file_after_double_dash(
     recorded_commands: list[list[str]] = []
 
     def record_command(
-        command: list[str], **_: Any
+        command: list[str], **_: object
     ) -> subprocess.CompletedProcess[str]:
+        """Stand in for ``subprocess.run``: keep the command, and report success."""
         recorded_commands.append(command)
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(check_markdown.subprocess, "run", record_command)
 
-    # Act: run unwrap-markdown on both files.
+    # Act: run it over both files, the awkward one first, where an option would normally
+    # stand.
     exit_status = check_markdown.run_unwrap_markdown(
         root, Path("unwrap_markdown.py"), ["-h.md", "README.md"]
     )
 
-    # Assert: one run, whose arguments end with "--check", "--", and both files.
+    # Assert: one run, with "--" just before both names. After it, nothing is read as an
+    # option. Checking the end of the command is enough, since everything before it is
+    # the program itself.
     assert exit_status == 0
     assert len(recorded_commands) == 1
     assert recorded_commands[0][-4:] == ["--check", "--", "-h.md", "README.md"]
@@ -439,10 +506,11 @@ def test_repository_with_every_file_exempt_passes(
 ) -> None:
     """With nothing to unwrap-check, the script succeeds without running the tool.
 
-    A repository may exempt all its Markdown; that's a choice, not an error, and the
-    links are still checked.
+    A repository may exempt all its Markdown; that's a choice, not an error. This test
+    doesn't check the links.
     """
-    # Arrange: a repository whose only Markdown file is exempt.
+    # Arrange: a repository whose only Markdown file is exempt, and has a wrapped
+    # paragraph, so that checking it after all would fail.
     root = make_repository(
         tmp_path,
         {
@@ -457,8 +525,102 @@ def test_repository_with_every_file_exempt_passes(
         ["--root", str(root), "--unwrap-markdown", str(root / "absent.py")]
     )
 
-    # Assert: success, and the report says the file is exempt.
+    # Assert: success, and the report names the exempt file. A check that skips
+    # something should always say so, or nobody would notice what isn't checked.
     assert exit_status == 0
     assert "exempt from the unwrap and whitespace checks: README.md" in (
         capsys.readouterr().out
     )
+
+
+def test_command_line_reports_a_broken_link(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The whole script fails, with status 1, for a page with a broken link.
+
+    The tests above call the checks one by one. CI only sees what ``main`` prints and
+    returns, so a check that ``main`` forgot to call would go unnoticed without this.
+    """
+    # Arrange: one page whose link leads nowhere, and nothing else wrong.
+    root = make_repository(tmp_path, {"page.md": "# Page\n\n[bad](missing.md)\n"})
+
+    # Act: run the script as CI does, leaving out unwrap-markdown, which isn't needed to
+    # find a link.
+    exit_status = check_markdown.main(["--root", str(root), "--skip-unwrap"])
+
+    # Assert: status 1, a problem found, and the file and line where it is.
+    assert exit_status == 1
+    assert "page.md:3: missing.md: no such tracked file" in capsys.readouterr().out
+
+
+# The two ways a tracked file can be unreadable: deleted from the working folder while
+# Git still tracks it, and saved in an encoding other than UTF-8. "None" deletes it.
+@pytest.mark.parametrize(
+    "page_bytes",
+    [
+        pytest.param(None, id="deleted"),
+        pytest.param("# Caf\u00e9\n".encode("latin-1"), id="not-utf-8"),
+    ],
+)
+def test_command_line_cannot_run_when_a_file_is_unreadable(
+    tmp_path: Path, page_bytes: bytes | None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A tracked file that can't be read stops the run with status 2.
+
+    A traceback would end with status 1, which means that a check found a problem.
+    """
+    # Arrange: a page that Git tracks, damaged after it was added.
+    root = make_repository(tmp_path, {"page.md": "# Page\n"})
+    if page_bytes is None:
+        (root / "page.md").unlink()
+    else:
+        (root / "page.md").write_bytes(page_bytes)
+
+    # Act: run the script as CI does, without unwrap-markdown, which comes later.
+    exit_status = check_markdown.main(["--root", str(root), "--skip-unwrap"])
+
+    # Assert: status 2, and an error that names the file, since a person has to find it.
+    assert exit_status == 2
+    assert "page.md" in capsys.readouterr().err
+
+
+# Git missing altogether, and Git failing only in its second job, listing every tracked
+# path, after the first has already gone well.
+@pytest.mark.parametrize(
+    ("function_name", "failure"),
+    [
+        pytest.param(
+            "list_tracked_markdown", FileNotFoundError("git"), id="not-installed"
+        ),
+        pytest.param(
+            "tracked_paths_and_folders",
+            subprocess.CalledProcessError(128, ["git"], stderr=b"broken"),
+            id="second-call-fails",
+        ),
+    ],
+)
+def test_command_line_cannot_run_when_git_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    function_name: str,
+    failure: Exception,
+) -> None:
+    """Any failure to run Git gives status 2, wherever it happens.
+
+    Without Git's list of files there is nothing to judge the Markdown by.
+    """
+    # Arrange: a good repository, and a stand-in that raises this case's failure in
+    # place of the function that runs Git.
+    root = make_repository(tmp_path, {"page.md": "# Page\n"})
+
+    def fail(_: Path) -> None:
+        """Stand in for a function that runs Git: raise this case's failure."""
+        raise failure
+
+    monkeypatch.setattr(check_markdown, function_name, fail)
+
+    # Act: run the script as CI does.
+    exit_status = check_markdown.main(["--root", str(root), "--skip-unwrap"])
+
+    # Assert: status 2. A traceback would give 1 and look like broken Markdown.
+    assert exit_status == 2

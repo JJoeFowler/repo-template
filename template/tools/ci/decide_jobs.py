@@ -73,8 +73,9 @@ Usage, from the repository root, as the workflow runs it::
         --event pull_request --base-revision <commit>
 
 The exit status is 0 when the repository is sound, 1 when it breaks a rule above, and 2
-when the script can't run: the base revision is missing, malformed, or not in the
-checkout, or the checked-out merge commit isn't built on it.
+when the script can't run: Git fails, a file can't be read, the base revision is
+missing, malformed, or not in the checkout, or the checked-out merge commit isn't built
+on it.
 """
 
 from __future__ import annotations
@@ -83,23 +84,23 @@ import argparse
 import os
 import re
 import subprocess
-import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Final, override
 
 import yaml
 
-ALL_LANGUAGES = ("python", "typescript", "csharp", "powershell")
-KINDS = ("code", "documentation")
-LICENSES = ("mit", "content-reserved")
-ANSWERS_FILE = ".copier-answers.yml"
-LICENSE_FILE = "LICENSE"
+ALL_LANGUAGES: Final = ("python", "typescript", "csharp", "powershell")
+KINDS: Final = ("code", "documentation")
+LICENSES: Final = ("mit", "content-reserved")
+ANSWERS_FILE: Final = ".copier-answers.yml"
+LICENSE_FILE: Final = "LICENSE"
+
 # The MIT License's grant, conditions, and disclaimer, which LICENSE must hold whole
 # under either answer. Compared with case and line breaks normalized, so a file wrapped
 # differently still matches; a single phrase from it doesn't.
-MIT_LICENSE_BODY = (
+MIT_LICENSE_BODY: Final = (
     "Permission is hereby granted, free of charge, to any person obtaining a copy of "
     'this software and associated documentation files (the "Software"), to deal in '
     "the Software without restriction, including without limitation the rights to "
@@ -114,34 +115,47 @@ MIT_LICENSE_BODY = (
     "WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN "
     "CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
 )
+
 # The sentences that make the template's content-reserved format: content/ is
 # reserved, and the MIT License doesn't reach it. A file under the mit answer must
 # hold neither; one under content-reserved must hold both. A copyright line saying
 # "All rights reserved" on its own is ordinary in an MIT file and says nothing either
 # way.
-RESERVED_SCOPE_SENTENCES = (
+RESERVED_SCOPE_SENTENCES: Final = (
     "no license is granted to copy, modify, publish, or distribute the material in "
     "content/",
     "the mit license below does not apply to it",
 )
+
 # The files a language folder may hold before its project exists.
-PLACEHOLDER_FILE_NAMES = frozenset({"README.md", ".gitkeep"})
-TOOLS_PROJECT_FILES = ("tools/pyproject.toml", "tools/uv.lock")
+PLACEHOLDER_FILE_NAMES: Final = frozenset({"README.md", ".gitkeep"})
+TOOLS_PROJECT_FILES: Final = ("tools/pyproject.toml", "tools/uv.lock")
+
 # A solution file name that is safe on every system and can't be read as an option.
-PORTABLE_SOLUTION_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*\Z")
-# Git writes a missing commit, such as the one "before" a first push, as all zeros.
+PORTABLE_SOLUTION_NAME: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*\Z")
+
 # A commit SHA as GitHub sends it: SHA-1, or SHA-256 in a repository that uses it.
-FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+FULL_SHA: Final = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+
 # What GitHub sends as a push's "before" when the branch didn't exist: a first push.
-ALL_ZEROS = re.compile(r"(?:0{40}|0{64})\Z")
+ALL_ZEROS: Final = re.compile(r"(?:0{40}|0{64})\Z")
+
 # "git rev-list --parents" prints a merge commit as itself and its two parents.
-MERGE_COMMIT_LINE_WORDS = 3
-EXIT_CONTRACT_BROKEN = 1
-EXIT_CANNOT_RUN = 2
+MERGE_COMMIT_LINE_WORDS: Final = 3
+EXIT_CONTRACT_BROKEN: Final = 1
+EXIT_CANNOT_RUN: Final = 2
 
 
 class AnswersError(Exception):
     """The answers file can't be read as the template's answers."""
+
+
+class CannotRunError(Exception):
+    """The script can't do its checks; the message says why."""
+
+
+class RevisionReadError(CannotRunError):
+    """A file exists at a revision, but Git couldn't read it."""
 
 
 @dataclass(frozen=True)
@@ -184,6 +198,7 @@ class UniqueKeyLoader(yaml.SafeLoader):
     would silently keep the last value, so it's refused instead.
     """
 
+    @override
     def construct_mapping(
         self, node: yaml.MappingNode, deep: bool = False
     ) -> dict[Any, Any]:
@@ -200,6 +215,7 @@ class UniqueKeyLoader(yaml.SafeLoader):
             yaml.constructor.ConstructorError: If a key appears twice.
 
         """
+        # Any, here and in the result, because PyYAML declares this method that way.
         seen_keys: set[Any] = set()
         for key_node, _ in node.value:
             key = self.construct_object(key_node, deep=deep)
@@ -208,7 +224,9 @@ class UniqueKeyLoader(yaml.SafeLoader):
                 raise yaml.constructor.ConstructorError(
                     None, None, message, key_node.start_mark
                 )
+
             seen_keys.add(key)
+
         return super().construct_mapping(node, deep=deep)
 
 
@@ -228,22 +246,27 @@ def parse_answers(answers_text: str) -> Answers:
 
     """
     try:
+        # S506 wants SafeLoader; UniqueKeyLoader is a subclass of it.
         loaded = yaml.load(answers_text, Loader=UniqueKeyLoader)  # noqa: S506
     except yaml.YAMLError as yaml_error:
         message = f"it isn't valid YAML: {yaml_error}"
         raise AnswersError(message) from yaml_error
+
     if not isinstance(loaded, dict):
         message = "it doesn't hold the template's answers"
         raise AnswersError(message)
+
     kind = loaded.get("repo_kind")
     license_answer = loaded.get("license")
     languages = loaded.get("languages")
     if kind not in KINDS:
         message = f"repo_kind is {kind!r}, not one of {', '.join(KINDS)}"
         raise AnswersError(message)
+
     if license_answer not in LICENSES:
         message = f"license is {license_answer!r}, not one of {', '.join(LICENSES)}"
         raise AnswersError(message)
+
     if not isinstance(languages, list) or not all(
         language in ALL_LANGUAGES for language in languages
     ):
@@ -252,15 +275,18 @@ def parse_answers(answers_text: str) -> Answers:
             f"{', '.join(ALL_LANGUAGES)}"
         )
         raise AnswersError(message)
+
     if len(set(languages)) != len(languages):
         message = f"languages is {languages!r}, which names a language twice"
         raise AnswersError(message)
+
     if license_answer == "content-reserved" and kind != "documentation":
         message = (
             "license is content-reserved, which only a documentation repository can "
             f"choose, but repo_kind is {kind}"
         )
         raise AnswersError(message)
+
     return Answers(kind, license_answer, tuple(languages))
 
 
@@ -285,16 +311,19 @@ def workflow_mismatch_errors(answers: Answers, workflow: Answers) -> list[str]:
             f"{ANSWERS_FILE} says the kind is {answers.kind}, but ci.yml was rendered "
             f"for {workflow.kind}: {advice}"
         )
+
     if answers.license != workflow.license:
         errors.append(
             f"{ANSWERS_FILE} says the license is {answers.license}, but ci.yml was "
             f"rendered for {workflow.license}: {advice}"
         )
+
     if set(answers.languages) != set(workflow.languages):
         errors.append(
             f"{ANSWERS_FILE} lists the languages {list(answers.languages)}, but "
             f"ci.yml was rendered for {list(workflow.languages)}: {advice}"
         )
+
     return errors
 
 
@@ -386,11 +415,13 @@ def transition_errors(
             f"can only be added: put every earlier language back in the answer. "
             f"{migration}"
         )
+
     if answers.kind != base_answers.kind:
         errors.append(
             f"The kind changed from {base_answers.kind} to {answers.kind}. A "
             f"repository's kind is fixed when it's made. {migration}"
         )
+
     if answers.license != base_answers.license:
         errors.append(
             f"The license answer changed from {base_answers.license} to "
@@ -398,6 +429,7 @@ def transition_errors(
             "the README would no longer match the answer, and rights already granted "
             f"can't be taken back. {migration}"
         )
+
     errors.extend(
         f"{language}/ held a project before this change and holds none now, so its "
         "checks would be skipped. Removing a whole project is a migration to plan "
@@ -442,6 +474,7 @@ def missing_project_files(
     elif language == "csharp":
         if "csharp/global.json" not in present:
             missing.append("csharp/global.json")
+
         root_solutions = [
             PurePosixPath(path).name
             for path in language_files
@@ -463,6 +496,7 @@ def missing_project_files(
             )
         else:
             solution = root_solutions[0]
+
         if not any(
             PurePosixPath(path).name == "packages.lock.json" for path in language_files
         ):
@@ -470,11 +504,13 @@ def missing_project_files(
     elif language == "powershell":
         if "powershell/PSScriptAnalyzerSettings.psd1" not in present:
             missing.append("powershell/PSScriptAnalyzerSettings.psd1")
+
         if not any(
             path.startswith("powershell/tests/") and path.endswith(".Tests.ps1")
             for path in language_files
         ):
             missing.append("a Pester test file, powershell/tests/**/*.Tests.ps1")
+
     return missing, solution
 
 
@@ -493,6 +529,7 @@ def is_shared(path: str) -> bool:
     posix_path = PurePosixPath(path)
     if posix_path.parts[0] in ALL_LANGUAGES:
         return False
+
     return posix_path.suffix.lower() != ".md"
 
 
@@ -528,6 +565,7 @@ def decide(
             "content/ holds files, but this is a code repository. A repository's "
             "kind is fixed when it's made; move the files, or ask the maintainer."
         )
+
     for language in ALL_LANGUAGES:
         language_files = files_under(tracked_files, language)
         if language not in languages:
@@ -538,9 +576,12 @@ def decide(
                     "them. Languages can only be added: run copier update with "
                     f"{language} included (see CONTRIBUTING.md, Adding a language)."
                 )
+
             continue
+
         if not project_files(tracked_files, language):
             continue
+
         missing, solution = missing_project_files(language, language_files)
         if missing:
             errors.append(
@@ -549,11 +590,14 @@ def decide(
                 + f". docs/style/{language}.md says what a project needs."
             )
             continue
+
         if language == "csharp":
             csharp_solution = solution
+
         jobs_to_run[language] = changed_files is None or any(
             path.startswith(f"{language}/") or is_shared(path) for path in changed_files
         )
+
     return Decision(jobs_to_run, csharp_solution, errors)
 
 
@@ -595,6 +639,7 @@ def license_errors(answers: Answers, license_text: str | None) -> list[str]:
             f"{LICENSE_FILE} is missing. Restore it: the README and CONTRIBUTING.md "
             "point to it, and it must agree with the license answer."
         ]
+
     text = normalized(license_text)
     errors: list[str] = []
     if normalized(MIT_LICENSE_BODY) not in text:
@@ -608,6 +653,7 @@ def license_errors(answers: Answers, license_text: str | None) -> list[str]:
             )
             + " under. The maintainer must make the two agree."
         )
+
     scope_sentences_present = [
         sentence for sentence in RESERVED_SCOPE_SENTENCES if sentence in text
     ]
@@ -618,6 +664,7 @@ def license_errors(answers: Answers, license_text: str | None) -> list[str]:
             "under the MIT License. The maintainer must make the two agree; an answer "
             "is never changed by an update."
         )
+
     if answers.license == "content-reserved" and len(scope_sentences_present) < len(
         RESERVED_SCOPE_SENTENCES
     ):
@@ -626,13 +673,14 @@ def license_errors(answers: Answers, license_text: str | None) -> list[str]:
             "from the MIT License, as the license answer, content-reserved, says it "
             "does. The maintainer must make the two agree."
         )
+
     return errors
 
 
 def run_git(
     repository_root: Path, *arguments: str
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run a Git command and capture its output, without raising on failure.
+    """Run a Git command and capture its output, without raising if Git fails.
 
     Args:
         repository_root: The repository's top-level folder.
@@ -642,7 +690,12 @@ def run_git(
     Returns:
         The finished process.
 
+    Raises:
+        FileNotFoundError: If Git isn't installed.
+
     """
+    # S603, S607: a fixed program found on PATH, with no shell, so no argument is run as
+    # a command.
     return subprocess.run(  # noqa: S603
         ["git", *arguments],  # noqa: S607
         cwd=repository_root,
@@ -672,10 +725,6 @@ def git_paths(repository_root: Path, *arguments: str) -> list[str]:
     ]
 
 
-class RevisionReadError(Exception):
-    """A file exists at a revision, but Git couldn't read it."""
-
-
 def file_at_revision(repository_root: Path, revision: str, path: str) -> str | None:
     """Read a file's text as it was at a revision.
 
@@ -694,14 +743,21 @@ def file_at_revision(repository_root: Path, revision: str, path: str) -> str | N
     """
     listing = run_git(repository_root, "ls-tree", "--name-only", revision, "--", path)
     if listing.returncode != 0:
-        message = f"Git couldn't list {path} at {revision}"
+        message = (
+            f"Git couldn't list {path} at {revision}, so the change can't be checked."
+        )
         raise RevisionReadError(message)
+
     if not listing.stdout.strip():
         return None
+
     completed_process = run_git(repository_root, "show", f"{revision}:{path}")
     if completed_process.returncode != 0:
-        message = f"Git couldn't read {path} at {revision}"
+        message = (
+            f"Git couldn't read {path} at {revision}, so the change can't be checked."
+        )
         raise RevisionReadError(message)
+
     return completed_process.stdout.decode("utf-8")
 
 
@@ -723,6 +779,8 @@ def last_usable_answers(
 
     Raises:
         AnswersError: If earlier commits had an answers file, but none can be parsed.
+        RevisionReadError: If Git can't read an earlier answers file.
+        subprocess.CalledProcessError: If Git can't list the history.
 
     """
     history = run_git(
@@ -740,16 +798,19 @@ def last_usable_answers(
         answers_text = file_at_revision(repository_root, commit, ANSWERS_FILE)
         if answers_text is None:
             continue
+
         try:
             return commit, parse_answers(answers_text)
         except AnswersError:
             continue
+
     if commits:
         message = (
             f"no commit before this change has a usable {ANSWERS_FILE}, so there's "
             "nothing to check this change against"
         )
         raise AnswersError(message)
+
     return None
 
 
@@ -775,12 +836,18 @@ def base_comparison_errors(
 
     Returns:
         The transition errors, or one error when there's history but no usable
-        baseline in it; and whether an earlier commit stood in for the base, in which
-        case every language should run.
+        baseline in it; and whether the base's own answers were unusable though its
+        history has the file, in which case every language should run.
+
+    Raises:
+        RevisionReadError: If Git can't read an answers file.
+        subprocess.CalledProcessError: If Git can't list the history or the base's
+            files.
 
     """
     if answers is None:
         return [], False
+
     baseline_revision = base_revision
     base_answers_text = file_at_revision(repository_root, base_revision, ANSWERS_FILE)
     base_answers: Answers | None = None
@@ -789,6 +856,7 @@ def base_comparison_errors(
             base_answers = parse_answers(base_answers_text)
         except AnswersError:
             base_answers = None
+
     if base_answers is None:
         try:
             found = last_usable_answers(repository_root, base_revision)
@@ -797,11 +865,14 @@ def base_comparison_errors(
                 f"There's no usable baseline to check this change against: "
                 f"{answers_error}. The maintainer must plan a reviewed recovery."
             ], True
+
         if found is None:
             print(f"The base's history has no {ANSWERS_FILE}: adopting the template.")
             return [], False
+
         baseline_revision, base_answers = found
         print(f"Using the answers at {baseline_revision} as the baseline.")
+
     base_files = git_paths(
         repository_root, "ls-tree", "-r", "--name-only", "-z", baseline_revision
     )
@@ -820,8 +891,18 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
     """
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--kind", required=True, choices=KINDS)
-    parser.add_argument("--license", required=True, choices=LICENSES)
+    parser.add_argument(
+        "--kind",
+        required=True,
+        choices=KINDS,
+        help="the repository's kind the workflow was rendered for",
+    )
+    parser.add_argument(
+        "--license",
+        required=True,
+        choices=LICENSES,
+        help="the license answer the workflow was rendered for",
+    )
     parser.add_argument(
         "--languages",
         nargs="*",
@@ -846,6 +927,251 @@ def build_argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def read_tracked_text(repository_root: Path, path: str) -> str:
+    """Read a tracked file's text from the working folder.
+
+    Args:
+        repository_root: The repository's top-level folder.
+        path: The file's path, relative to the repository root.
+
+    Returns:
+        The file's text.
+
+    Raises:
+        CannotRunError: If the file can't be read, for example because it was deleted
+            without telling Git, or isn't UTF-8.
+
+    """
+    try:
+        return (repository_root / path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as read_error:
+        message = f"{path} can't be read: {read_error}"
+        raise CannotRunError(message) from read_error
+
+
+def require_merge_built_on(repository_root: Path, base_revision: str) -> None:
+    """Refuse a checked-out merge commit whose first parent isn't the base.
+
+    A commit that isn't a merge has no such parent to compare, so it's accepted.
+
+    Args:
+        repository_root: The repository's top-level folder.
+        base_revision: The base commit of this pull request run.
+
+    Raises:
+        CannotRunError: If the merge commit is built on another commit, or Git can't
+            list the checked-out commit's parents.
+
+    """
+    parent_listing = run_git(repository_root, "rev-list", "--parents", "-n1", "HEAD")
+    if parent_listing.returncode != 0:
+        message = (
+            "Git couldn't list the checked-out commit's parents, so whether it's built "
+            f"on this run's base commit, {base_revision}, is unknown."
+        )
+        raise CannotRunError(message)
+
+    head_and_parents = parent_listing.stdout.decode("utf-8").split()
+    if (
+        len(head_and_parents) == MERGE_COMMIT_LINE_WORDS
+        and head_and_parents[1] != base_revision
+    ):
+        message = (
+            "The checked-out merge commit isn't built on this run's base "
+            f"commit, {base_revision}, so the comparison would be wrong. Start a "
+            "new pull request run, by pushing to the branch or closing and "
+            "reopening the pull request; re-running this one reuses the old "
+            "commits."
+        )
+        raise CannotRunError(message)
+
+
+def changes_since_base(
+    repository_root: Path, event: str, base_revision: str
+) -> list[str] | None:
+    """List the files this run's change touches, once its base is known to be right.
+
+    Args:
+        repository_root: The repository's top-level folder.
+        event: What started the run, one of the ``--event`` choices.
+        base_revision: The commit to compare with, as the workflow passed it.
+
+    Returns:
+        The changed paths, or None for a manual run or a first push, which have no
+        base to compare with.
+
+    Raises:
+        CannotRunError: If the base is missing, malformed, or not in the checkout, or
+            the checked-out merge commit isn't built on it.
+        subprocess.CalledProcessError: If Git can't list the changes.
+
+    """
+    if event == "workflow_dispatch":
+        print("A manual run: every language with a project runs; no base to compare.")
+        return None
+
+    if event == "push" and ALL_ZEROS.match(base_revision):
+        print("A first push: every language with a project runs; no base to compare.")
+        return None
+
+    if not FULL_SHA.match(base_revision):
+        message = (
+            f"A {event} run needs the base commit's full SHA, but "
+            f"got {base_revision!r}. Only a first push has no base. Check how the "
+            "workflow passes --base-revision."
+        )
+        raise CannotRunError(message)
+
+    # "^{commit}" asks for a commit, so an object of another type doesn't count.
+    base_lookup = run_git(
+        repository_root, "cat-file", "-e", base_revision + "^{commit}"
+    )
+    if base_lookup.returncode != 0:
+        message = (
+            f"The base commit {base_revision} isn't available in this "
+            "checkout, though it fetches the full history. That happens after a "
+            "history rewrite, such as a force push, which the main branch's "
+            "ruleset should prevent. Don't treat this as a first push: ask the "
+            "maintainer, who can restore the commit or plan a reviewed recovery."
+        )
+        raise CannotRunError(message)
+
+    if event == "pull_request":
+        require_merge_built_on(repository_root, base_revision)
+
+    # --cached compares the index, the same files git ls-files lists. Without
+    # --no-renames, a file moved between language folders would show only its new path,
+    # and the folder it left wouldn't be checked.
+    changed_files = git_paths(
+        repository_root,
+        "diff",
+        "--cached",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        base_revision,
+    )
+    print(f"Compared with {base_revision}: {len(changed_files)} file(s) changed.")
+    return changed_files
+
+
+def report_decision(
+    decision: Decision, languages: Sequence[str], tracked_files: Sequence[str]
+) -> None:
+    """Print why each language's job runs or doesn't.
+
+    Args:
+        decision: What CI should run.
+        languages: The languages the workflow was rendered for.
+        tracked_files: Every tracked path now.
+
+    """
+    for language in languages:
+        language_files = files_under(tracked_files, language)
+        if decision.jobs_to_run[language]:
+            print(f"{language}: runs")
+        elif not project_files(tracked_files, language):
+            print(f"{language}: skipped, because {language}/ holds no project yet")
+        elif missing_project_files(language, language_files)[0]:
+            print(f"{language}: not run, because its project is incomplete")
+        else:
+            print(f"{language}: skipped, because this change doesn't affect it")
+
+
+def write_outputs(decision: Decision) -> None:
+    """Append the decision to the file GitHub reads a step's outputs from.
+
+    Does nothing when the ``GITHUB_OUTPUT`` environment variable names no file, as on a
+    developer's own computer.
+
+    Args:
+        decision: What CI should run.
+
+    Raises:
+        OSError: If the file can't be written.
+
+    """
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        return
+
+    with Path(output_path).open("a", encoding="utf-8") as output_file:
+        for language, runs in decision.jobs_to_run.items():
+            output_file.write(f"{language}={'true' if runs else 'false'}\n")
+
+        output_file.write(f"csharp_solution={decision.csharp_solution}\n")
+
+
+def check_repository(arguments: argparse.Namespace, repository_root: Path) -> int:
+    """Run every check and the decision, and report them.
+
+    Args:
+        arguments: The parsed command line.
+        repository_root: The repository's top-level folder.
+
+    Returns:
+        0 when the repository is sound, 1 when it breaks a rule.
+
+    Raises:
+        CannotRunError: If the base can't be used or a file can't be read.
+        OSError: If Git isn't installed, or the outputs file can't be written.
+        subprocess.CalledProcessError: If Git fails.
+        UnicodeDecodeError: If an earlier answers file isn't UTF-8.
+
+    """
+    workflow = Answers(arguments.kind, arguments.license, tuple(arguments.languages))
+    tracked_files = git_paths(repository_root, "ls-files", "-z", "--cached")
+    errors: list[str] = []
+
+    answers: Answers | None = None
+    if ANSWERS_FILE not in tracked_files:
+        errors.append(
+            f"{ANSWERS_FILE} is missing: it records the template version and answers, "
+            "and must be committed."
+        )
+    else:
+        answers_text = read_tracked_text(repository_root, ANSWERS_FILE)
+        try:
+            answers = parse_answers(answers_text)
+        except AnswersError as answers_error:
+            errors.append(f"{ANSWERS_FILE} can't be used: {answers_error}.")
+
+    if answers is not None:
+        errors.extend(workflow_mismatch_errors(answers, workflow))
+        license_text = (
+            read_tracked_text(repository_root, LICENSE_FILE)
+            if LICENSE_FILE in tracked_files
+            else None
+        )
+        errors.extend(license_errors(answers, license_text))
+
+    changed_files = changes_since_base(
+        repository_root, arguments.event, arguments.base_revision
+    )
+    if changed_files is not None:
+        comparison_errors, base_answers_unusable = base_comparison_errors(
+            repository_root, arguments.base_revision, answers, tracked_files
+        )
+        errors.extend(comparison_errors)
+        if base_answers_unusable:
+            print(
+                f"::warning::The base's {ANSWERS_FILE} is missing or damaged, so every "
+                "language with a project runs."
+            )
+            changed_files = None
+
+    decision = decide(
+        tracked_files, workflow.kind, list(workflow.languages), changed_files
+    )
+    errors.extend(decision.errors)
+    report_decision(decision, workflow.languages, tracked_files)
+    for error in errors:
+        print(f"::error::{error}")
+
+    write_outputs(decision)
+    return EXIT_CONTRACT_BROKEN if errors else 0
+
+
 def main(argument_list: Sequence[str] | None = None) -> int:
     """Run every check and the decision, and write the result for GitHub Actions.
 
@@ -862,128 +1188,22 @@ def main(argument_list: Sequence[str] | None = None) -> int:
 
     """
     arguments = build_argument_parser().parse_args(argument_list)
-    repository_root = Path.cwd()
-    workflow = Answers(arguments.kind, arguments.license, tuple(arguments.languages))
-    tracked_files = git_paths(repository_root, "ls-files", "-z", "--cached")
-    errors: list[str] = []
 
-    answers: Answers | None = None
-    if ANSWERS_FILE not in tracked_files:
-        errors.append(
-            f"{ANSWERS_FILE} is missing: it records the template version and answers, "
-            "and must be committed."
-        )
-    else:
-        answers_text = (repository_root / ANSWERS_FILE).read_text(encoding="utf-8")
-        try:
-            answers = parse_answers(answers_text)
-        except AnswersError as answers_error:
-            errors.append(f"{ANSWERS_FILE} can't be used: {answers_error}.")
-    if answers is not None:
-        errors.extend(workflow_mismatch_errors(answers, workflow))
-        license_text = (
-            (repository_root / LICENSE_FILE).read_text(encoding="utf-8")
-            if LICENSE_FILE in tracked_files
-            else None
-        )
-        errors.extend(license_errors(answers, license_text))
+    # Python ends a traceback with status 1, which here means a broken rule, so every
+    # expected way of not being able to run is caught and given status 2.
+    try:
+        return check_repository(arguments, Path.cwd())
+    except CannotRunError as cannot_run_error:
+        print(f"::error::{cannot_run_error}")
+    except subprocess.CalledProcessError as git_error:
+        # GitHub reads one line per error, so Git's own lines are joined into one.
+        git_message = " ".join(git_error.stderr.decode(errors="replace").split())
+        print(f"::error::Git failed: {git_error} {git_message}")
+    except (OSError, UnicodeDecodeError) as system_error:
+        print(f"::error::Git or a file couldn't be used: {system_error}")
 
-    changed_files: list[str] | None = None
-    base_revision = arguments.base_revision
-    if arguments.event == "workflow_dispatch":
-        print("A manual run: every language with a project runs; no base to compare.")
-    elif arguments.event == "push" and ALL_ZEROS.match(base_revision):
-        print("A first push: every language with a project runs; no base to compare.")
-    elif not FULL_SHA.match(base_revision):
-        print(
-            f"::error::A {arguments.event} run needs the base commit's full SHA, but "
-            f"got {base_revision!r}. Only a first push has no base. Check how the "
-            "workflow passes --base-revision."
-        )
-        return EXIT_CANNOT_RUN
-    else:
-        if (
-            run_git(
-                repository_root, "cat-file", "-e", base_revision + "^{commit}"
-            ).returncode
-            != 0
-        ):
-            print(
-                f"::error::The base commit {base_revision} isn't available in this "
-                "checkout, though it fetches the full history. That happens after a "
-                "history rewrite, such as a force push, which the main branch's "
-                "ruleset should prevent. Don't treat this as a first push: ask the "
-                "maintainer, who can restore the commit or plan a reviewed recovery."
-            )
-            return EXIT_CANNOT_RUN
-        head_and_parents = (
-            run_git(repository_root, "rev-list", "--parents", "-n1", "HEAD")
-            .stdout.decode("utf-8")
-            .split()
-        )
-        if (
-            arguments.event == "pull_request"
-            and len(head_and_parents) == MERGE_COMMIT_LINE_WORDS
-            and head_and_parents[1] != base_revision
-        ):
-            print(
-                "::error::The checked-out merge commit isn't built on this run's base "
-                f"commit, {base_revision}, so the comparison would be wrong. Start a "
-                "new pull request run, by pushing to the branch or closing and "
-                "reopening the pull request; re-running this one reuses the old "
-                "commits."
-            )
-            return EXIT_CANNOT_RUN
-        changed_files = git_paths(
-            repository_root,
-            "diff",
-            "--cached",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            base_revision,
-        )
-        print(f"Compared with {base_revision}: {len(changed_files)} file(s) changed.")
-        try:
-            comparison_errors, recovering = base_comparison_errors(
-                repository_root, base_revision, answers, tracked_files
-            )
-        except RevisionReadError as read_error:
-            print(f"::error::{read_error}, so the change can't be checked.")
-            return EXIT_CANNOT_RUN
-        errors.extend(comparison_errors)
-        if recovering:
-            print(
-                f"::warning::The base's {ANSWERS_FILE} is missing or damaged, so this "
-                "change was compared with the last usable one before it, and every "
-                "language with a project runs."
-            )
-            changed_files = None
-
-    decision = decide(
-        tracked_files, workflow.kind, list(workflow.languages), changed_files
-    )
-    errors.extend(decision.errors)
-    for language in workflow.languages:
-        language_files = files_under(tracked_files, language)
-        if decision.jobs_to_run[language]:
-            print(f"{language}: runs")
-        elif not project_files(tracked_files, language):
-            print(f"{language}: skipped, because {language}/ holds no project yet")
-        elif missing_project_files(language, language_files)[0]:
-            print(f"{language}: not run, because its project is incomplete")
-        else:
-            print(f"{language}: skipped, because this change doesn't affect it")
-    for error in errors:
-        print(f"::error::{error}")
-    output_path = os.environ.get("GITHUB_OUTPUT")
-    if output_path:
-        with Path(output_path).open("a", encoding="utf-8") as output_file:
-            for language, runs in decision.jobs_to_run.items():
-                output_file.write(f"{language}={'true' if runs else 'false'}\n")
-            output_file.write(f"csharp_solution={decision.csharp_solution}\n")
-    return EXIT_CONTRACT_BROKEN if errors else 0
+    return EXIT_CANNOT_RUN
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

@@ -25,25 +25,30 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Final
 
 import pytest
 import yaml
 from copier import run_copy, run_update
 
-TEMPLATE_ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE_ROOT: Final = Path(__file__).resolve().parents[1]
+
 # Folders the copy of the template leaves out: Git's own data and the caches and
 # environments the development tools create, none of which belong to a release.
-IGNORED_WHEN_COPYING = shutil.ignore_patterns(
+IGNORED_WHEN_COPYING: Final = shutil.ignore_patterns(
     ".git", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "__pycache__"
 )
-COMMON_ANSWERS = {
+
+COMMON_ANSWERS: Final = {
     "project_description": "A repository made by the template's tests.",
     "copyright_year": 2026,
 }
-ALL_LANGUAGES = ("python", "typescript", "csharp", "powershell")
-# The files and folders each language brings, beyond its own top-level folder. A
+
+ALL_LANGUAGES: Final = ("python", "typescript", "csharp", "powershell")
+
+# Files that show a language arrived: its folder's README, its guides, and its tools. A
 # language that isn't chosen must bring none of them.
-LANGUAGE_PATHS = {
+LANGUAGE_PATHS: Final = {
     "python": ("python/README.md", "docs/style/python.md"),
     "typescript": ("typescript/README.md", "docs/style/typescript.md"),
     "csharp": (
@@ -57,13 +62,24 @@ LANGUAGE_PATHS = {
     ),
     "powershell": ("powershell/README.md", "docs/style/powershell.md"),
 }
+
+# The two files that hold a repository's GitHub settings.
+SETTINGS_FILES: Final = ("repository.json", "rulesets.json")
+
 # Language choices the tests generate: none, a common pair, and all four.
-LANGUAGE_CHOICES = [
+LANGUAGE_CHOICES: Final = [
     pytest.param([], id="no-languages"),
     pytest.param(["python", "typescript"], id="python-typescript"),
     pytest.param(list(ALL_LANGUAGES), id="all-languages"),
 ]
-GIT_IDENTITY = ["-c", "user.name=Template Tests", "-c", "user.email=tests@example.com"]
+
+# Git refuses to commit without a name and an address, and the tests read no settings.
+GIT_IDENTITY: Final = [
+    "-c",
+    "user.name=Template Tests",
+    "-c",
+    "user.email=tests@example.com",
+]
 
 
 def git(repository: Path, *arguments: str) -> str:
@@ -76,7 +92,11 @@ def git(repository: Path, *arguments: str) -> str:
     Returns:
         What Git printed on standard output.
 
+    Raises:
+        subprocess.CalledProcessError: If Git fails.
+
     """
+    # S603, S607: Git from PATH, as a person runs it, with no shell.
     completed_process = subprocess.run(  # noqa: S603
         ["git", *GIT_IDENTITY, *arguments],  # noqa: S607
         cwd=repository,
@@ -103,6 +123,9 @@ def release_template(template_copy: Path, version_tag: str) -> None:
 @pytest.fixture
 def template_copy(tmp_path: Path) -> Path:
     """Copy the template into a temporary Git repository and release it as v0.1.0.
+
+    Made anew for each test, so a test can release changes to it; pytest removes it with
+    ``tmp_path``.
 
     Returns:
         The copy's root folder.
@@ -146,6 +169,8 @@ def generate(
     return destination
 
 
+# Both kinds, because only documentation has content/, with none, some, and all of the
+# languages, because each brings its own files.
 @pytest.mark.parametrize("languages", LANGUAGE_CHOICES)
 @pytest.mark.parametrize(
     ("repo_kind", "kind_only_path"),
@@ -185,14 +210,19 @@ def test_copy_of_each_kind_is_complete_and_fully_rendered(
     # only for its kind, the answers record the template version and the languages,
     # the name was substituted, and no generated text file still holds Jinja syntax.
     assert (repository / "docs/style/content.md").is_file()
+
+    # Each language's files are there only if it was chosen.
     for language in ALL_LANGUAGES:
         assert (repository / language).exists() == (language in languages), language
         for language_path in LANGUAGE_PATHS[language]:
             path_exists = (repository / language_path).exists()
             assert path_exists == (language in languages), language_path
+
     if "csharp" not in languages:
         assert not (repository / "eng").exists()
         assert not (repository / "docs/style/csharp").exists()
+
+    # CI has one job for each chosen language, and the last job waits for them all.
     workflow = yaml.safe_load(
         (repository / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
@@ -201,11 +231,13 @@ def test_copy_of_each_kind_is_complete_and_fully_rendered(
     assert set(workflow["jobs"]["all-checks"]["needs"]) == expected_jobs - {
         "all-checks"
     }
+
     # CodeQL's results are required on every pull request, so its workflow must run on
     # all of them: nothing filtered out, and forks' changes never given extra access.
     scan = yaml.safe_load(
         (repository / ".github/workflows/codeql.yml").read_text(encoding="utf-8")
     )
+
     # YAML 1.1 reads the key "on" as true.
     assert scan[True] == {
         "pull_request": {"branches": ["main"]},
@@ -213,10 +245,14 @@ def test_copy_of_each_kind_is_complete_and_fully_rendered(
         "workflow_dispatch": None,
     }
     assert "if" not in scan["jobs"]["analyze"]
+
+    # The kind's own folder is there only for that kind.
     content_folder_exists = (repository / "content").exists()
     assert content_folder_exists == (kind_only_path is not None)
     if kind_only_path:
         assert (repository / kind_only_path).is_file()
+
+    # The answers are recorded, and the name was filled in.
     recorded_answers = yaml.safe_load(
         (repository / ".copier-answers.yml").read_text(encoding="utf-8")
     )
@@ -226,8 +262,11 @@ def test_copy_of_each_kind_is_complete_and_fully_rendered(
     assert f"sample-{repo_kind}" in (repository / "CONTRIBUTING.md").read_text(
         encoding="utf-8"
     )
+
+    # No template syntax is left in any file.
     for tracked_path in git(repository, "ls-files").splitlines():
         text = (repository / tracked_path).read_text(encoding="utf-8")
+
         # GitHub Actions' own ${{ }} expressions are meant to stay in the workflow.
         assert "{{" not in text.replace("${{", ""), tracked_path
         assert "{%" not in text, tracked_path
@@ -247,6 +286,7 @@ def run_markdown_check(
         The finished process, with its output captured as text.
 
     """
+    # S603: this Python and a fixed list of arguments, with no shell.
     return subprocess.run(  # noqa: S603
         [sys.executable, "tools/markdown/check_markdown.py", *options],
         cwd=repository,
@@ -256,6 +296,8 @@ def run_markdown_check(
     )
 
 
+# Both kinds, because each renders different documents, with none, some, and all of the
+# languages, because each brings its own guides.
 @pytest.mark.parametrize("languages", LANGUAGE_CHOICES)
 @pytest.mark.parametrize("repo_kind", ["code", "documentation"])
 def test_copy_of_each_kind_passes_its_own_markdown_checks(
@@ -268,7 +310,8 @@ def test_copy_of_each_kind_passes_its_own_markdown_checks(
     guide of a language that wasn't chosen would be a broken link, so every choice of
     languages is checked.
     """
-    # Arrange: a generated repository of this kind.
+    # Arrange: a new repository of this kind with these languages, exactly as Copier
+    # makes it. The languages decide which guides exist, and so which links can break.
     repository = generate(
         template_copy,
         tmp_path / repo_kind,
@@ -283,11 +326,13 @@ def test_copy_of_each_kind_passes_its_own_markdown_checks(
     # next test runs when it's available.
     markdown_check = run_markdown_check(repository, "--skip-unwrap")
 
-    # Assert: success, with no file exempt, since the template exempts none.
+    # Assert: the check passes and exempts nothing. A file that was quietly exempted
+    # would pass as well, so the count has to be zero.
     assert markdown_check.returncode == 0, markdown_check.stdout
     assert ", 0 exempt." in markdown_check.stdout
 
 
+# Both kinds, because each renders different documents.
 @pytest.mark.parametrize("repo_kind", ["code", "documentation"])
 def test_copy_passes_unwrap_markdown_check(
     template_copy: Path, tmp_path: Path, repo_kind: str
@@ -304,6 +349,7 @@ def test_copy_passes_unwrap_markdown_check(
     unwrap_markdown = os.environ.get("UNWRAP_MARKDOWN")
     if not unwrap_markdown:
         pytest.skip("UNWRAP_MARKDOWN doesn't name unwrap_markdown.py")
+
     repository = generate(
         template_copy,
         tmp_path / repo_kind,
@@ -314,12 +360,14 @@ def test_copy_passes_unwrap_markdown_check(
         },
     )
 
-    # Act: run the repository's whole Markdown check, unwrap-markdown included.
+    # Act: run the whole Markdown check, unwrap-markdown included, with the same command
+    # that CI uses.
     markdown_check = run_markdown_check(
         repository, "--unwrap-markdown", unwrap_markdown
     )
 
-    # Assert: every check passes.
+    # Assert: it passes. On failure the report is shown, since it names the file and the
+    # line that is wrapped.
     assert markdown_check.returncode == 0, markdown_check.stdout
 
 
@@ -338,6 +386,7 @@ def test_update_brings_shared_changes_and_keeps_local_edits(
     repository = generate(
         template_copy, tmp_path / "code", {"project_name": "sample-code"}
     )
+
     style_path = repository / "STYLE.md"
     style_text = style_path.read_text(encoding="utf-8")
     section_start = style_text.index("## This repository\n")
@@ -346,10 +395,12 @@ def test_update_brings_shared_changes_and_keeps_local_edits(
         style_text[:section_start] + f"## This repository\n\n{local_rule}\n",
         encoding="utf-8",
     )
+
     readme_path = repository / "README.md"
     local_readme_text = "# sample-code\n\nThe repository's own README.\n"
     readme_path.write_text(local_readme_text, encoding="utf-8")
     git(repository, "commit", "--quiet", "--all", "-m", "fill in the repository")
+
     shared_change = "A paragraph added to the template in its next release."
     template_style = template_copy / "template" / "STYLE.md.jinja"
     template_style.write_text(
@@ -359,6 +410,7 @@ def test_update_brings_shared_changes_and_keeps_local_edits(
         ),
         encoding="utf-8",
     )
+
     template_readme = template_copy / "template" / "README.md.jinja"
     template_readme.write_text(
         template_readme.read_text(encoding="utf-8") + "\nA template README change.\n",
@@ -377,7 +429,9 @@ def test_update_brings_shared_changes_and_keeps_local_edits(
     assert shared_change in updated_style
     assert local_rule in updated_style
     assert "<<<<<<<" not in updated_style
+
     assert readme_path.read_text(encoding="utf-8") == local_readme_text
+
     recorded_answers = yaml.safe_load(
         (repository / ".copier-answers.yml").read_text(encoding="utf-8")
     )
@@ -398,6 +452,7 @@ def test_update_marks_a_conflict_instead_of_choosing_a_side(
     repository = generate(
         template_copy, tmp_path / "code", {"project_name": "sample-code"}
     )
+
     style_path = repository / "STYLE.md"
     style_text = style_path.read_text(encoding="utf-8")
     section_start = style_text.index("## This repository\n")
@@ -406,6 +461,7 @@ def test_update_marks_a_conflict_instead_of_choosing_a_side(
         encoding="utf-8",
     )
     git(repository, "commit", "--quiet", "--all", "-m", "fill in STYLE.md")
+
     template_style = template_copy / "template" / "STYLE.md.jinja"
     template_style.write_text(
         template_style.read_text(encoding="utf-8").replace(
@@ -416,7 +472,8 @@ def test_update_marks_a_conflict_instead_of_choosing_a_side(
     )
     release_template(template_copy, "v0.2.0")
 
-    # Act: update, as for any release.
+    # Act: update with the same options as an ordinary release. overwrite=True only
+    # means that Copier doesn't stop to ask; it must not mean that the template wins.
     run_update(repository, defaults=True, vcs_ref="v0.2.0", overwrite=True, quiet=True)
 
     # Assert: STYLE.md holds both versions between Copier's markers, in the order
@@ -428,6 +485,7 @@ def test_update_marks_a_conflict_instead_of_choosing_a_side(
     assert "UU STYLE.md" in git(repository, "status", "--short")
 
 
+# None, some, and all languages, because C# adds a tool and its tests.
 @pytest.mark.parametrize("languages", LANGUAGE_CHOICES)
 def test_copy_passes_its_own_tools_checks(
     template_copy: Path, tmp_path: Path, languages: list[str]
@@ -438,7 +496,8 @@ def test_copy_passes_its_own_tools_checks(
     chosen; a test path left pointing at a tool that wasn't generated, or a settings
     guide out of step with the generated configuration, would fail CI's tools job.
     """
-    # Arrange: a generated code repository with these languages.
+    # Arrange: a new code repository with these languages. With and without C# are both
+    # among the choices, because C# is what changes the tools.
     repository = generate(
         template_copy,
         tmp_path / "code",
@@ -455,6 +514,7 @@ def test_copy_passes_its_own_tools_checks(
         text=True,
         check=False,
     )
+
     settings_check = None
     if "csharp" in languages:
         settings_check = subprocess.run(
@@ -469,12 +529,8 @@ def test_copy_passes_its_own_tools_checks(
             check=False,
         )
 
-    layout_check = run_decision(repository)
-
-    # Assert: the tests pass, a fresh repository's layout passes CI's first job, and
-    # the settings guide matches the configuration.
+    # Assert: the tests pass, and the settings guide matches the configuration.
     assert tools_tests.returncode == 0, tools_tests.stdout
-    assert layout_check.returncode == 0, layout_check.stdout
     if settings_check is not None:
         assert settings_check.returncode == 0, settings_check.stdout
 
@@ -488,7 +544,9 @@ def test_update_with_a_new_language_adds_its_files(
     languages answer; the update must add the language's folder, guide, settings, and
     CI job, keep the languages it had, and record the new answer for later updates.
     """
-    # Arrange: a Python and TypeScript repository, committed.
+    # Arrange: a repository that already has two languages, so that the update could
+    # lose one as well as add one. Its files are committed, because Copier only updates
+    # a clean repository.
     repository = generate(
         template_copy,
         tmp_path / "code",
@@ -511,8 +569,10 @@ def test_update_with_a_new_language_adds_its_files(
     for language in ("python", "typescript", "csharp"):
         for language_path in LANGUAGE_PATHS[language]:
             assert (repository / language_path).exists(), language_path
+
     for language_path in LANGUAGE_PATHS["powershell"]:
         assert not (repository / language_path).exists(), language_path
+
     workflow = yaml.safe_load(
         (repository / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
@@ -572,6 +632,8 @@ def run_decision(
         environment_values.get(argument, argument)
         for argument in decision_arguments(repository)
     ]
+
+    # S603: this Python and a fixed list of arguments, with no shell.
     return subprocess.run(  # noqa: S603
         [sys.executable, "tools/ci/decide_jobs.py", *arguments],
         cwd=repository,
@@ -594,8 +656,11 @@ def head_revision(repository: Path) -> str:
     return git(repository, "rev-parse", "HEAD").strip()
 
 
-WINDOWS_FORBIDDEN_CHARACTERS = set('<>:"\\|?*')
-WINDOWS_RESERVED_NAMES = {
+# Characters Windows allows in no file name.
+WINDOWS_FORBIDDEN_CHARACTERS: Final = set('<>:"\\|?*')
+
+# Device names, which Windows reserves with any extension.
+WINDOWS_RESERVED_NAMES: Final = {
     "con",
     "prn",
     "aux",
@@ -609,7 +674,7 @@ WINDOWS_RESERVED_NAMES = {
 # and Copier checks the template out under the user's temporary folder, which uses
 # about 80 of them. Keeping every template path at or below this length leaves room
 # without asking anyone to change a Windows or Git setting.
-LONGEST_TEMPLATE_PATH = 150
+LONGEST_TEMPLATE_PATH: Final = 150
 
 
 def test_template_source_paths_can_be_checked_out_on_windows() -> None:
@@ -619,7 +684,8 @@ def test_template_source_paths_can_be_checked_out_on_windows() -> None:
     the template for every Windows user, even when the file would never be rendered:
     a conditional folder name once held double quotes.
     """
-    # Arrange: every path Git tracks in the template repository.
+    # Arrange: every path Git tracks in the real template, since a made-up list would
+    # show nothing about it.
     tracked_paths = git(TEMPLATE_ROOT, "ls-files").splitlines()
 
     # Act: collect each path with a forbidden character, a reserved name, a trailing
@@ -642,12 +708,14 @@ def test_template_source_paths_can_be_checked_out_on_windows() -> None:
 
     longest_path = max(tracked_paths, key=len)
 
-    # Assert: none of either, and no path too long for a default Windows checkout.
+    # Assert: no illegal path, no two that differ only in case, and none too long. Each
+    # breaks the checkout on Windows in its own way, so each is checked by itself.
     assert bad_paths == []
     assert case_clashes == []
     assert len(longest_path) <= LONGEST_TEMPLATE_PATH, longest_path
 
 
+# Every combination, because a condition can be wrong for just one.
 @pytest.mark.parametrize("repo_kind", ["code", "documentation"])
 @pytest.mark.parametrize(
     "language_mask", range(2 ** len(ALL_LANGUAGES)), ids=lambda mask: f"mask{mask:04b}"
@@ -661,7 +729,8 @@ def test_every_language_combination_renders_a_valid_layout(
     not just a sample: a conditional that breaks only for one combination, such as
     a C# repository without PowerShell, is caught here.
     """
-    # Arrange: the languages this mask selects.
+    # Arrange: the languages this number stands for. Each of its four binary digits is
+    # one language, so counting from 0 to 15 gives every combination once.
     languages = [
         language
         for index, language in enumerate(ALL_LANGUAGES)
@@ -674,12 +743,14 @@ def test_every_language_combination_renders_a_valid_layout(
         tmp_path / "repository",
         {"project_name": "sample", "repo_kind": repo_kind, "languages": languages},
     )
+
     workflow = yaml.safe_load(
         (repository / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
     recorded_answers = yaml.safe_load(
         (repository / ".copier-answers.yml").read_text(encoding="utf-8")
     )
+
     arguments = decision_arguments(repository)
     layout_check = run_decision(repository)
 
@@ -694,37 +765,13 @@ def test_every_language_combination_renders_a_valid_layout(
         *(["csharp_solution"] if "csharp" in languages else []),
     }
     assert set(jobs["changes"].get("outputs", {})) == expected_outputs
+
     for language in languages:
         assert jobs[language]["needs"] == "changes"
         assert jobs[language]["if"] == f"needs.changes.outputs.{language} == 'true'"
+
     assert set(jobs["all-checks"]["needs"]) == set(jobs) - {"all-checks"}
     assert jobs["all-checks"]["if"] == "always()"
-    assert jobs["all-checks"]["name"] == "all checks"
-    for path in (
-        ".github/settings/repository.json",
-        ".github/settings/rulesets.json",
-        "docs/repository-setup.md",
-        "tools/github/apply_settings.py",
-        "tools/github/tests/test_apply_settings.py",
-    ):
-        assert (repository / path).is_file(), path
-    # The settings script's tests use a fixed copy, so a repository can change its own
-    # settings. Here in the template the two must agree, so the tests cover what ships.
-    for name in ("repository.json", "rulesets.json"):
-        shipped = repository / ".github/settings" / name
-        fixed = repository / "tools/github/tests/fixtures/settings" / name
-        assert fixed.read_bytes() == shipped.read_bytes(), name
-    rulesets = json.loads(
-        (repository / ".github/settings/rulesets.json").read_text(encoding="utf-8")
-    )
-    main = next(rule for rule in rulesets if rule["name"] == "main")
-    checks = next(
-        rule["parameters"]["required_status_checks"]
-        for rule in main["rules"]
-        if rule["type"] == "required_status_checks"
-    )
-    assert checks == [{"context": jobs["all-checks"]["name"], "integration_id": 15368}]
-
     assert arguments == [
         "--kind",
         recorded_answers["repo_kind"],
@@ -737,10 +784,75 @@ def test_every_language_combination_renders_a_valid_layout(
         "--base-revision",
         "$BASE_REVISION",
     ]
+
     assert recorded_answers["languages"] == languages
     assert layout_check.returncode == 0, layout_check.stdout
 
 
+# Both kinds, because every repository gets its GitHub settings, whatever it's for.
+@pytest.mark.parametrize(
+    "repo_kind",
+    [
+        pytest.param("code", id="code"),
+        pytest.param("documentation", id="documentation"),
+    ],
+)
+def test_generated_settings_files_match_the_script_and_the_workflow(
+    template_copy: Path, tmp_path: Path, repo_kind: str
+) -> None:
+    """The settings, the script that applies them, and CI agree in a new repository.
+
+    They're separate files that have to name the same things. If main required a check
+    that the workflow doesn't report, no pull request could ever be merged. And the
+    script's tests use a fixed copy of the settings, so a repository can change its own;
+    if the template's copy fell behind, those tests would pass without covering the
+    settings that every new repository gets.
+    """
+    # Arrange: a new repository without any language, since none of this depends on one.
+    repository = generate(
+        template_copy,
+        tmp_path / "repository",
+        {"project_name": "sample", "repo_kind": repo_kind, "languages": []},
+    )
+
+    # Act: read what each part says as a repository really gets it, after rendering.
+    workflow = yaml.safe_load(
+        (repository / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    )
+
+    rulesets = json.loads(
+        (repository / ".github/settings/rulesets.json").read_text(encoding="utf-8")
+    )
+
+    settings_texts, fixture_texts = (
+        [(repository / folder / name).read_bytes() for name in SETTINGS_FILES]
+        for folder in (".github/settings", "tools/github/tests/fixtures/settings")
+    )
+
+    # Assert: the script, its tests, and its guide are there. The fixed copy is the same
+    # as the settings, byte for byte. And main requires exactly the check that the
+    # workflow's last job reports, from app 15368, which is GitHub Actions.
+    for path in (
+        "docs/repository-setup.md",
+        "tools/github/apply_settings.py",
+        "tools/github/tests/test_apply_settings.py",
+    ):
+        assert (repository / path).is_file(), path
+
+    assert fixture_texts == settings_texts
+
+    main_ruleset = next(ruleset for ruleset in rulesets if ruleset["name"] == "main")
+    required_checks = next(
+        rule["parameters"]["required_status_checks"]
+        for rule in main_ruleset["rules"]
+        if rule["type"] == "required_status_checks"
+    )
+
+    assert workflow["jobs"]["all-checks"]["name"] == "all checks"
+    assert required_checks == [{"context": "all checks", "integration_id": 15368}]
+
+
+# One case for each kind, because the kind alone decides the default.
 @pytest.mark.parametrize(
     ("repo_kind", "expected_license", "expected_text"),
     [
@@ -765,15 +877,18 @@ def test_license_defaults_to_mit_for_code_and_reserved_writing_for_documentation
     The license is a publication decision, so it's an answer with a safe default,
     not something to exclude by hand after the fact.
     """
-    # Act: generate a repository of this kind with the default license.
+    # Arrange: nothing beyond the template copy, since a new repository starts from it.
+
+    # Act: generate a repository of this kind and give no license answer, as a person
+    # does who accepts the suggestion. The default is what is being tested.
     repository = generate(
         template_copy,
         tmp_path / repo_kind,
         {"project_name": f"sample-{repo_kind}", "repo_kind": repo_kind},
     )
 
-    # Assert: the recorded answer and the license file say what the kind implies,
-    # and the README agrees.
+    # Assert: the recorded answer, the license file, and the README all say the same.
+    # Checking only the answer would miss a file that was made from something else.
     recorded_answers = yaml.safe_load(
         (repository / ".copier-answers.yml").read_text(encoding="utf-8")
     )
@@ -790,6 +905,9 @@ def test_license_defaults_to_mit_for_code_and_reserved_writing_for_documentation
         assert "all rights reserved" not in readme_text.lower()
 
 
+# One case for each rule: a name that can't be used in links and packages, an address
+# nobody can write to, and a license that would reserve writing in a repository that has
+# none.
 @pytest.mark.parametrize(
     ("answers", "expected_message"),
     [
@@ -812,8 +930,16 @@ def test_bad_answers_are_refused(
     answers: dict[str, object],
     expected_message: str,
 ) -> None:
-    """Answers that would produce broken links or a wrong license are refused."""
-    # Act and Assert: generating with the bad answer fails, naming the problem.
+    """Answers that would produce broken links or a wrong license are refused.
+
+    Copier asks once, at the start, and the answers end up in many files. A bad one is
+    far easier to correct before anything is written.
+    """
+    # Arrange: nothing to add, since the table holds the one bad answer.
+
+    # Act and Assert: generating with it among good answers raises Copier's error for a
+    # refused answer, with a message about that answer. Any other message would mean
+    # that something else went wrong.
     with pytest.raises(ValueError, match=expected_message):
         run_copy(
             str(template_copy),
@@ -847,12 +973,15 @@ def test_update_restores_a_deleted_seed_but_not_a_deleted_shared_file(
             template_path.read_text(encoding="utf-8") + "\nA later line.\n",
             encoding="utf-8",
         )
+
     release_template(template_copy, "v0.2.0")
 
-    # Act: update to the new release.
+    # Act: update to the release that changes both files, since an unchanged file would
+    # give Copier nothing to do and show nothing.
     run_update(repository, defaults=True, vcs_ref="v0.2.0", overwrite=True, quiet=True)
 
-    # Assert: the shared file is still gone, and the seed is back.
+    # Assert: the shared file is still gone and the seed is back. If Copier ever treats
+    # the two alike, this fails, and the README's promise has to change.
     assert not (repository / "SUPPORT.md").exists()
     assert (repository / "CHANGELOG.md").exists()
 
@@ -865,7 +994,9 @@ def test_update_that_drops_a_language_leaves_ci_failing(
     Copier removes the dropped language's CI job and guide, but not code the
     repository added, so CI's first job must fail until the language is back.
     """
-    # Arrange: a Python and C# repository with C# code of its own, committed.
+    # Arrange: a committed Python and C# repository with C# code of its own, because
+    # Copier removes only its own files, and the leftover code is what must not go
+    # unchecked.
     repository = generate(
         template_copy,
         tmp_path / "code",
@@ -912,7 +1043,8 @@ def test_update_that_changes_documentation_to_code_leaves_ci_failing(
     Copier removes the template's own file in content/, but the writing stays, and
     a code repository's CI must refuse it.
     """
-    # Arrange: a documentation repository with a note, committed.
+    # Arrange: a committed documentation repository with a note of its own, which Copier
+    # won't remove, so the writing is still there after the change.
     repository = generate(
         template_copy,
         tmp_path / "documentation",
@@ -946,6 +1078,7 @@ def test_update_that_changes_documentation_to_code_leaves_ci_failing(
     assert "content/ holds files" in layout_check.stdout
 
 
+# Both directions, because each leaves LICENSE contradicting the answer in its own way.
 @pytest.mark.parametrize(
     ("license_before", "license_after", "expected_messages"),
     [
@@ -983,7 +1116,8 @@ def test_update_that_changes_only_the_license_leaves_ci_failing(
     update could leave the documents telling contributors the writing is under MIT
     while LICENSE reserves it, or the reverse.
     """
-    # Arrange: a documentation repository with the first license, committed.
+    # Arrange: a committed documentation repository with the first license. No other
+    # kind may have either license, so only the change can be wrong.
     repository = generate(
         template_copy,
         tmp_path / "documentation",
@@ -1023,16 +1157,19 @@ def test_answers_edited_by_hand_disagree_with_the_workflow(
 ) -> None:
     """An answers file changed without an update is caught, even with no base.
 
-    The workflow is rendered from the answers, so the two only differ when one was
-    edited by hand. The check doesn't need a base commit, so it also runs on a
+    The workflow is rendered from the answers, so they differ only after a hand edit or
+    a half-applied update. The check doesn't need a base commit, so it also runs on a
     manual run.
     """
-    # Arrange: a Python repository whose answers file gains TypeScript by hand.
+    # Arrange: a Python repository whose answers file gains TypeScript by hand, which is
+    # an easy mistake to make. The first assert makes sure the text to replace was
+    # there, so the test can't pass on an unchanged file.
     repository = generate(
         template_copy,
         tmp_path / "code",
         {"project_name": "sample-code", "languages": ["python"]},
     )
+
     answers_path = repository / ".copier-answers.yml"
     answers_text = answers_path.read_text(encoding="utf-8")
     assert "languages:\n- python\n" in answers_text
@@ -1044,10 +1181,12 @@ def test_answers_edited_by_hand_disagree_with_the_workflow(
     )
     git(repository, "add", "--all")
 
-    # Act: run CI's decision as a manual run.
+    # Act: run CI's decision as for a manual run, which has no base to compare with, so
+    # only the workflow can contradict the answers.
     layout_check = run_decision(repository)
 
-    # Assert: it fails, naming both sides of the disagreement.
+    # Assert: it fails and says what the workflow was made for. That tells a person that
+    # the two files disagree, and not that the new language is wrong.
     assert layout_check.returncode == 1
     assert "ci.yml was rendered for" in layout_check.stdout
 
@@ -1066,6 +1205,7 @@ def fenced_blocks(markdown_text: str, language: str) -> list[str]:
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown_text, re.M | re.S)
 
 
+# The two ways CONTRIBUTING.md documents, since either example can go wrong alone.
 @pytest.mark.parametrize("option", ["--data", "--data-file"])
 def test_documented_commands_for_adding_a_language_work_as_written(
     template_copy: Path, tmp_path: Path, option: str
@@ -1084,6 +1224,7 @@ def test_documented_commands_for_adding_a_language_work_as_written(
         {"project_name": "sample-code", "languages": ["python", "typescript"]},
     )
     base_revision = head_revision(repository)
+
     contributing = (repository / "CONTRIBUTING.md").read_text(encoding="utf-8")
     commands = [
         block.strip()
@@ -1093,6 +1234,7 @@ def test_documented_commands_for_adding_a_language_work_as_written(
     assert len(commands) == 1, commands
     words = shlex.split(commands[0])
     assert words[:2] == ["uvx", "copier@9.19.1"]
+
     if option == "--data-file":
         answer_files = [
             block
@@ -1107,6 +1249,8 @@ def test_documented_commands_for_adding_a_language_work_as_written(
     # Act: run the documented command, with this environment's Copier and the
     # release the repository is on, then run CI's decision as a pull request.
     arguments = ["v0.1.0" if word == "<current-tag>" else word for word in words[2:]]
+
+    # S603: this Python and the arguments our own document gives, with no shell.
     update = subprocess.run(  # noqa: S603
         [sys.executable, "-m", "copier", *arguments],
         cwd=repository,
@@ -1114,24 +1258,28 @@ def test_documented_commands_for_adding_a_language_work_as_written(
         text=True,
         check=False,
     )
+
     git(repository, "add", "--all")
     layout_check = run_decision(repository, "pull_request", base_revision)
 
     # Assert: the update worked on a clean checkout, the answers hold both old
     # languages and the new one, their files are all there, and CI accepts it.
     assert update.returncode == 0, update.stderr
+
     recorded_answers = yaml.safe_load(
         (repository / ".copier-answers.yml").read_text(encoding="utf-8")
     )
     assert recorded_answers["languages"] == ["python", "typescript", "csharp"]
+
     for language in ("python", "typescript", "csharp"):
         assert (repository / language / "README.md").exists()
+
     assert layout_check.returncode == 0, layout_check.stdout
 
 
 # The MIT License after its copyright line, typed out in full: CI checks for the
 # whole license, so an abbreviated fixture would fail for the wrong reason.
-MIT_BODY = (
+MIT_BODY: Final = (
     "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
     'of this software and associated documentation files (the "Software"), to deal\n'
     "in the Software without restriction, including without limitation the rights\n"
@@ -1148,12 +1296,14 @@ MIT_BODY = (
     "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n"
     "SOFTWARE.\n"
 )
-EXISTING_MIT_LICENSE = (
+
+EXISTING_MIT_LICENSE: Final = (
     "MIT License\n\nCopyright (c) 2021 An Earlier Author\n\n" + MIT_BODY
 )
+
 # An existing repository's own license in the template's reserved format, written
 # by hand before adoption: the writing reserved, the rest under MIT.
-EXISTING_RESERVED_LICENSE = (
+EXISTING_RESERVED_LICENSE: Final = (
     "The writing in content/ is Copyright (c) 2021 An Earlier Author. "
     "All rights reserved.\n\n"
     "No license is granted to copy, modify, publish, or distribute the material in\n"
@@ -1188,6 +1338,7 @@ def make_existing_repository(repository: Path, license_text: str) -> str:
         file_path = repository / relative_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(text, encoding="utf-8")
+
     git(repository, "init", "--quiet")
     git(repository, "add", "--all")
     git(repository, "commit", "--quiet", "-m", "before the template")
@@ -1245,6 +1396,8 @@ def test_adopting_an_existing_repository_then_updating_twice_keeps_its_own_files
     kept_texts = {
         path: (repository / path).read_text(encoding="utf-8") for path in kept_paths
     }
+
+    # Adopting replaces .gitignore, so its rule is put back.
     adopt_template(template_copy, repository)
     ignore_path = repository / ".gitignore"
     ignore_rule_survived = "private/" in ignore_path.read_text(encoding="utf-8")
@@ -1254,8 +1407,12 @@ def test_adopting_an_existing_repository_then_updating_twice_keeps_its_own_files
         encoding="utf-8",
     )
     git(repository, "add", "--all")
+
+    # CI's decision runs before the commit, as it would on the pull request.
     adoption_check = run_decision(repository, "pull_request", before_adoption)
     git(repository, "commit", "--quiet", "-m", "adopt the template")
+
+    # The repository's own edit to a file that the template also has.
     support_path = repository / "SUPPORT.md"
     support_path.write_text(
         support_path.read_text(encoding="utf-8") + "\nA local line.\n",
@@ -1263,12 +1420,16 @@ def test_adopting_an_existing_repository_then_updating_twice_keeps_its_own_files
     )
     git(repository, "add", "--all")
     git(repository, "commit", "--quiet", "-m", "local edit")
+
+    # The second release changes one shared file.
     template_style = template_copy / "template" / "STYLE.md.jinja"
     template_style.write_text(
         template_style.read_text(encoding="utf-8") + "\nFrom the second release.\n",
         encoding="utf-8",
     )
     release_template(template_copy, "v0.2.0")
+
+    # The third release changes the file that has the local edit, and adds a file.
     template_support = template_copy / "template" / "SUPPORT.md.jinja"
     template_support.write_text(
         "<!-- From the third release. -->\n"
@@ -1290,27 +1451,35 @@ def test_adopting_an_existing_repository_then_updating_twice_keeps_its_own_files
         update_checks.append(run_decision(repository, "pull_request", base_revision))
         git(repository, "commit", "--quiet", "-m", f"update to {version_tag}")
 
-    # Assert: adoption replaced the repository's .gitignore, which is why the
-    # README says to put its rules back; CI accepted the adoption and both
-    # updates; the repository's own files are byte for byte what they were; the
-    # private file was never tracked; the local edit and every template change are
-    # there, with no conflict left behind; and the answers record the last release.
+    # Assert: first, adoption really did replace the repository's .gitignore, which is
+    # why the README says to put its rules back.
     assert not ignore_rule_survived
+
+    # CI accepted the adoption and both updates.
     assert adoption_check.returncode == 0, adoption_check.stdout
     assert "adopting the template" in adoption_check.stdout
     for update_check in update_checks:
         assert update_check.returncode == 0, update_check.stdout
+
+    # The repository's own files are the same, and the private one stayed out of Git.
     for path, text in kept_texts.items():
         assert (repository / path).read_text(encoding="utf-8") == text, path
+
     assert "private/draft.md" not in git(repository, "ls-files").splitlines()
+
+    # The edited file has both its local line and the template's change.
     support_text = support_path.read_text(encoding="utf-8")
     assert "A local line." in support_text
     assert "From the third release." in support_text
     assert "<<<<<<<" not in support_text
+
+    # Everything else from both releases arrived.
     assert "From the second release." in (repository / "STYLE.md").read_text(
         encoding="utf-8"
     )
     assert (repository / "NEW.md").exists()
+
+    # The answers say where the next update starts.
     recorded_answers = yaml.safe_load(
         (repository / ".copier-answers.yml").read_text(encoding="utf-8")
     )
@@ -1318,6 +1487,7 @@ def test_adopting_an_existing_repository_then_updating_twice_keeps_its_own_files
     assert recorded_answers["license"] == "content-reserved"
 
 
+# Both ways an existing license can contradict the answer.
 @pytest.mark.parametrize(
     ("existing_license", "license_answer", "expected_message"),
     [
@@ -1349,7 +1519,8 @@ def test_adopting_with_a_license_that_contradicts_the_answer_fails_ci(
     the license doesn't grant, or granting what it reserves. CI refuses it until the
     maintainer makes them agree.
     """
-    # Arrange: an existing repository with its own complete license.
+    # Arrange: an existing repository with its own complete license, so only its
+    # disagreement with the answer can fail.
     repository = tmp_path / "existing"
     before_adoption = make_existing_repository(repository, existing_license)
 
@@ -1381,6 +1552,7 @@ def test_update_adding_a_language_then_a_release_keeps_local_work(
         tmp_path / "code",
         {"project_name": "sample-code", "languages": ["python"]},
     )
+
     readme_text = "# sample-code\n\nThe project's own README.\n"
     (repository / "README.md").write_text(readme_text, encoding="utf-8")
     code_path = repository / "python/src/example/__init__.py"
@@ -1388,6 +1560,7 @@ def test_update_adding_a_language_then_a_release_keeps_local_work(
     code_path.write_text('"""Example."""\n', encoding="utf-8")
     git(repository, "add", "--all")
     git(repository, "commit", "--quiet", "-m", "own work")
+
     run_update(
         repository,
         data={"languages": ["python", "csharp"]},
@@ -1398,6 +1571,7 @@ def test_update_adding_a_language_then_a_release_keeps_local_work(
     )
     git(repository, "add", "--all")
     git(repository, "commit", "--quiet", "-m", "add C#")
+
     template_style = template_copy / "template" / "STYLE.md.jinja"
     template_style.write_text(
         template_style.read_text(encoding="utf-8") + "\nA later paragraph.\n",
@@ -1405,7 +1579,8 @@ def test_update_adding_a_language_then_a_release_keeps_local_work(
     )
     release_template(template_copy, "v0.2.0")
 
-    # Act: update to the new release, commit, and update to it again.
+    # Act: update to the new release, commit, and update to it again, since a second run
+    # shows whether the first one finished.
     run_update(repository, defaults=True, vcs_ref="v0.2.0", overwrite=True, quiet=True)
     git(repository, "add", "--all")
     git(repository, "commit", "--quiet", "-m", "update to v0.2.0")
@@ -1419,9 +1594,11 @@ def test_update_adding_a_language_then_a_release_keeps_local_work(
     )
     assert recorded_answers["languages"] == ["python", "csharp"]
     assert (repository / "stylecop.json").exists()
+
     assert (repository / "README.md").read_text(encoding="utf-8") == readme_text
-    assert code_path.exists()
+    assert code_path.read_text(encoding="utf-8") == '"""Example."""\n'
     assert "A later paragraph." in (repository / "STYLE.md").read_text(encoding="utf-8")
+
     assert status_after_second_update == ""
 
 
@@ -1433,8 +1610,8 @@ def test_update_answers_a_question_added_in_a_later_release_with_its_default(
     The README requires every new question to have a default, so that
     ``copier update --defaults`` answers it and records the answer.
     """
-    # Arrange: a repository, then a release adding a question with a default and a
-    # file that uses it.
+    # Arrange: a repository, then a release adding a question with a default and a file
+    # that uses it, so an answer that is recorded but never used would show.
     repository = generate(
         template_copy, tmp_path / "code", {"project_name": "sample-code"}
     )
@@ -1450,10 +1627,11 @@ def test_update_answers_a_question_added_in_a_later_release_with_its_default(
     )
     release_template(template_copy, "v0.2.0")
 
-    # Act: update with the recorded answers and defaults.
+    # Act: update without giving the new answer, as an unattended update would.
     run_update(repository, defaults=True, vcs_ref="v0.2.0", overwrite=True, quiet=True)
 
-    # Assert: the new answer is recorded and used.
+    # Assert: the answer is recorded, so later updates keep it, and used in the new
+    # file.
     recorded_answers = yaml.safe_load(
         (repository / ".copier-answers.yml").read_text(encoding="utf-8")
     )
@@ -1463,7 +1641,9 @@ def test_update_answers_a_question_added_in_a_later_release_with_its_default(
     )
 
 
-def test_template_root_documents_have_working_links() -> None:
+def test_template_root_documents_have_working_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The template repository's own Markdown at its root has no broken links.
 
     The root documents are what a visitor reads first, and they aren't generated,
@@ -1478,27 +1658,27 @@ def test_template_root_documents_have_working_links() -> None:
     assert specification is not None
     assert specification.loader is not None
     check_markdown = importlib.util.module_from_spec(specification)
+
     # Registered first, as Python's own import does: its dataclasses look it up.
-    sys.modules["template_check_markdown"] = check_markdown
+    # monkeypatch takes it out again, so no other test can find it there.
+    monkeypatch.setitem(sys.modules, "template_check_markdown", check_markdown)
     specification.loader.exec_module(check_markdown)
+
     root_markdown = [
         path
         for path in git(TEMPLATE_ROOT, "ls-files", "--", "*.md").splitlines()
         if "/" not in path
     ]
-    # LICENSE is added by GitHub when the repository is created, so it's absent
-    # from the staged tree the first commit is reviewed from; the links to it are
-    # right once it exists.
-    tracked_paths = check_markdown.tracked_paths_and_folders(TEMPLATE_ROOT) | {
-        "LICENSE"
-    }
+
+    tracked_paths = check_markdown.tracked_paths_and_folders(TEMPLATE_ROOT)
     parser = check_markdown.make_parser()
     tokens_of = {
         path: parser.parse((TEMPLATE_ROOT / path).read_text(encoding="utf-8"))
         for path in root_markdown
     }
 
-    # Act: check every root document's links and trailing whitespace.
+    # Act: check links and whitespace with the functions the generated repositories use,
+    # so both follow the same rules.
     problems = [
         f"{problem.path}:{problem.line_number}: {problem.message}"
         for path in root_markdown
@@ -1521,5 +1701,6 @@ def test_template_root_documents_have_working_links() -> None:
         ]
     ]
 
-    # Assert: none.
+    # Assert: no problems at all. The list holds each problem's file and line, so a
+    # failure shows what to fix.
     assert problems == []
