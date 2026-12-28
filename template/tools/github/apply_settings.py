@@ -479,7 +479,8 @@ def _ruleset_changes(
             continue
 
         path = f"repos/{repo}/rulesets/{ids[ruleset.key]}"
-        lines = differences(ruleset.body, api("GET", path, None), name)
+        actual = _as_object(api("GET", path, None), name)
+        lines = differences(ruleset.body, actual, name)
         if lines:
             changes.append(Change(name, lines, "PUT", path, ruleset.body, ruleset))
 
@@ -550,7 +551,8 @@ def _repository_changes(api: Api, repo: str, wanted: WantedSettings) -> list[Cha
     """
     changes = []
     base = f"repos/{repo}"
-    lines = differences(wanted.repository, api("GET", base, None), "repository")
+    actual = _as_object(api("GET", base, None), "repository")
+    lines = differences(wanted.repository, actual, "repository")
     if lines:
         changes.append(Change("repository", lines, "PATCH", base, wanted.repository))
 
@@ -569,12 +571,14 @@ def _repository_changes(api: Api, repo: str, wanted: WantedSettings) -> list[Cha
     changes.extend(reversed(disables))
     url = f"{base}/actions/permissions/workflow"
     permissions = wanted.workflow_permissions
-    lines = differences(permissions, api("GET", url, None), "workflow_permissions")
+    actual = _as_object(api("GET", url, None), "workflow_permissions")
+    lines = differences(permissions, actual, "workflow_permissions")
     if lines:
         changes.append(Change("workflow_permissions", lines, "PUT", url, permissions))
 
     url = f"{base}/code-scanning/default-setup"
-    lines = differences(wanted.code_scanning, api("GET", url, None), CODE_SCANNING_NAME)
+    actual = _as_object(api("GET", url, None), CODE_SCANNING_NAME)
+    lines = differences(wanted.code_scanning, actual, CODE_SCANNING_NAME)
     if lines:
         changes.append(
             Change(CODE_SCANNING_NAME, lines, "PATCH", url, wanted.code_scanning)
@@ -989,13 +993,18 @@ def check_ready(api: Api, repo: str) -> str:
 
     matching = []
     for run in runs:
-        app = run.get("app")
-        if (
-            run.get("name") == REQUIRED_CHECK
-            and isinstance(app, dict)
-            and app.get("id") == REQUIRED_CHECK_APP
-            and run.get("head_sha") == head
-        ):
+        name = _field(run, "name", str, source)
+        run_head = _field(run, "head_sha", str, source)
+        if name != REQUIRED_CHECK or run_head != head:
+            continue
+
+        # GitHub documents null here, and GitHub Actions always names itself. Anything
+        # else that can't be read stops the run, because it could be a failed run of CI.
+        if "app" in run and run["app"] is None:
+            continue
+
+        app = _as_object(run.get("app"), source)
+        if _field(app, "id", int, source) == REQUIRED_CHECK_APP:
             matching.append(run)
 
     incomplete = _field(answer, "total_count", int, source) > len(runs)
@@ -1063,14 +1072,17 @@ def _codeql_analyzed(api: Api, repo: str, head: str) -> bool:
     newest_times: dict[str, str] = {}
     newest_errors: dict[str, JsonValue] = {}
     for analysis in _as_objects(answer, source):
-        tool = analysis.get("tool")
-        if (
-            analysis.get("ref") != "refs/heads/main"
-            or analysis.get("commit_sha") != head
-            or not isinstance(tool, dict)
-            or tool.get("name") != "CodeQL"
-            or not str(analysis.get("analysis_key")).startswith(f"{CODEQL_WORKFLOW}:")
-        ):
+        ref = _field(analysis, "ref", str, source)
+        commit_sha = _field(analysis, "commit_sha", str, source)
+        if ref != "refs/heads/main" or commit_sha != head:
+            continue
+
+        tool = _as_object(analysis.get("tool"), source)
+        if _field(tool, "name", str, source) != "CodeQL":
+            continue
+
+        analysis_key = _field(analysis, "analysis_key", str, source)
+        if not analysis_key.startswith(f"{CODEQL_WORKFLOW}:"):
             continue
 
         category = _field(analysis, "category", str, source)

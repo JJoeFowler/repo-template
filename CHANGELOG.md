@@ -20,8 +20,9 @@ All notable changes to the template are recorded here, for the maintainer decidi
 
 ### Fixed
 
-- `tools/ci/decide_jobs.py`, `tools/markdown/check_markdown.py`, and `tools/settings-guide/sync_settings_guide.py` exit with status 2 and an error message when they can't run, such as when Git fails or a file isn't UTF-8. They used to end with a traceback and status 1, which means that a check found a problem.
+- `tools/ci/decide_jobs.py`, `tools/markdown/check_markdown.py`, and `tools/settings-guide/sync_settings_guide.py` exit with status 2 and an error message when they can't run, such as when Git fails, a file isn't UTF-8 or can't be written, or uv can't be started. They used to end with a traceback and status 1, which means that a check found a problem.
 - `tools/ci/decide_jobs.py` stops when Git can't say what a pull request's merge commit is built on. It used to skip that check without a word.
+- `tools/ci/decide_jobs.py` lets a pull request repair an answers file that was committed in an encoding other than UTF-8. Such a file used to block every later pull request, the repair included.
 
 ## [0.1.0] - 2026-12-21
 

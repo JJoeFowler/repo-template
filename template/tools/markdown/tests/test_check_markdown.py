@@ -15,7 +15,7 @@ import importlib.util
 import subprocess
 import sys
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -26,9 +26,14 @@ _SPECIFICATION = importlib.util.spec_from_file_location("check_markdown", TOOL_P
 if _SPECIFICATION is None or _SPECIFICATION.loader is None:
     raise ImportError(name=TOOL_PATH.stem, path=str(TOOL_PATH))
 
-check_markdown = importlib.util.module_from_spec(_SPECIFICATION)
-sys.modules["check_markdown"] = check_markdown
-_SPECIFICATION.loader.exec_module(check_markdown)
+# mypy can't see what the loading below gives, and would accept any use of it. This
+# import shows it the script's real types, and never runs.
+if TYPE_CHECKING:
+    import check_markdown
+else:
+    check_markdown = importlib.util.module_from_spec(_SPECIFICATION)
+    sys.modules["check_markdown"] = check_markdown
+    _SPECIFICATION.loader.exec_module(check_markdown)
 
 
 @pytest.fixture(autouse=True)
@@ -452,7 +457,7 @@ def test_unwrap_tool_failure_takes_priority_over_formatting(
         """
         return subprocess.CompletedProcess(command, remaining_statuses.pop(0))
 
-    monkeypatch.setattr(check_markdown.subprocess, "run", return_next_status)
+    monkeypatch.setattr(subprocess, "run", return_next_status)
 
     # Act: run the tool over both files, because the mistake is in how the results of
     # several runs are put together.
@@ -485,7 +490,7 @@ def test_unwrap_markdown_gets_every_checked_file_after_double_dash(
         recorded_commands.append(command)
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(check_markdown.subprocess, "run", record_command)
+    monkeypatch.setattr(subprocess, "run", record_command)
 
     # Act: run it over both files, the awkward one first, where an option would normally
     # stand.
@@ -624,3 +629,32 @@ def test_command_line_cannot_run_when_git_fails(
 
     # Assert: status 2. A traceback would give 1 and look like broken Markdown.
     assert exit_status == 2
+
+
+def test_command_line_cannot_run_when_uv_cannot_be_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """If uv is there but the system won't start it, the status is 2, with the reason.
+
+    uv not being installed is only one way to fail. A traceback for the others would end
+    with status 1, which means that the Markdown has a problem.
+    """
+    # Arrange: good Markdown, so nothing else can fail the run, and a stand-in for the
+    # function that starts uv. A real file that can't be run differs between systems.
+    root = make_repository(tmp_path, {"page.md": "# Page\n"})
+
+    def refuse(*_: object) -> int:
+        """Stand in for ``run_unwrap_markdown``: the system refuses to start uv."""
+        message = "uv: permission denied"
+        raise PermissionError(message)
+
+    monkeypatch.setattr(check_markdown, "run_unwrap_markdown", refuse)
+
+    # Act: run with the unwrap check, the only one that uses uv.
+    exit_status = check_markdown.main(
+        ["--root", str(root), "--unwrap-markdown", "unwrap_markdown.py"]
+    )
+
+    # Assert: status 2, and the system's own reason, which a person needs to fix it.
+    assert exit_status == 2
+    assert "uv: permission denied" in capsys.readouterr().err

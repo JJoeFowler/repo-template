@@ -422,7 +422,7 @@ def main(arguments: list[str] | None = None) -> int:
 
     Returns:
         The process exit status: 0 when nothing differs (or after rewriting), 1 when
-        ``--check`` finds drift, 2 when a file can't be read.
+        ``--check`` finds drift, 2 when the guide can't be read or written.
 
     """
     parser = argparse.ArgumentParser(
@@ -442,24 +442,23 @@ def main(arguments: list[str] | None = None) -> int:
     parsed = parser.parse_args(arguments)
     try:
         expected = expected_guide_files(parsed.root)
-    except (OSError, UnicodeDecodeError) as read_error:
-        print(f"error: {read_error}", file=sys.stderr)
-        return EXIT_CANNOT_RUN
+        drifted = [
+            path
+            for path, text in expected.items()
+            if not path.exists() or path.read_text(encoding="utf-8") != text
+        ]
+        if parsed.check:
+            for path in drifted:
+                print(f"out of date: {path.relative_to(parsed.root)}")
 
-    drifted = [
-        path
-        for path, text in expected.items()
-        if not path.exists() or path.read_text(encoding="utf-8") != text
-    ]
-    if parsed.check:
+            return EXIT_DRIFT_FOUND if drifted else 0
+
         for path in drifted:
-            print(f"out of date: {path.relative_to(parsed.root)}")
-
-        return EXIT_DRIFT_FOUND if drifted else 0
-
-    for path in drifted:
-        path.write_text(expected[path], encoding="utf-8", newline="\n")
-        print(f"updated: {path.relative_to(parsed.root)}")
+            path.write_text(expected[path], encoding="utf-8", newline="\n")
+            print(f"updated: {path.relative_to(parsed.root)}")
+    except (OSError, UnicodeDecodeError) as file_error:
+        print(f"error: {file_error}", file=sys.stderr)
+        return EXIT_CANNOT_RUN
 
     return 0
 
