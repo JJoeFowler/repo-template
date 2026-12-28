@@ -305,8 +305,21 @@ def _repository_changes(api: Api, repo: str, wanted: dict[str, Any]) -> list[Cha
 
 def _read_settings(path: Path) -> Any:
     """Read a settings file, naming the file if it can't be read as JSON."""
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        """Reject ambiguous settings before JSON decoding discards a value."""
+        values: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in values:
+                message = f"{path}: duplicate JSON key {key!r}."
+                raise SettingsError(message)
+            values[key] = value
+        return values
+
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=unique_object
+        )
     except (OSError, ValueError) as error:
         message = (
             f"Can't read {path}: {error}. "
@@ -397,6 +410,25 @@ def _load_settings(settings_dir: Path) -> tuple[dict[str, Any], list[dict[str, A
             raise SettingsError(message)
         if item["enforcement"] == "active":
             for rule in item["rules"]:
+                if rule["type"] == "code_scanning":
+                    parameters = rule.get("parameters")
+                    tools = (
+                        parameters.get("code_scanning_tools")
+                        if isinstance(parameters, dict)
+                        else None
+                    )
+                    if (
+                        not isinstance(tools, list)
+                        or not tools
+                        or any(
+                            not isinstance(tool, dict)
+                            or not isinstance(tool.get("tool"), str)
+                            or not tool["tool"].strip()
+                            for tool in tools
+                        )
+                    ):
+                        message = f"rulesets.json: invalid scan tools in {key!r}."
+                        raise SettingsError(message)
                 if rule["type"] == "required_status_checks":
                     checks = rule.get("parameters", {}).get("required_status_checks")
                     if checks != [
@@ -604,8 +636,10 @@ def apply(
 
     Poll configuration, not merely PATCH acceptance; then verify a real
     analysis before any active rule requiring CodeQL is written. Recheck the
-    live ruleset plan before writing it. There is no transactional REST API:
-    report partial failure rather than automatically undoing remote settings.
+    live ruleset plan before the wait and before each write, to avoid
+    overwriting a ruleset edited on GitHub meanwhile. There is no transactional
+    REST API: report partial failure rather than automatically undoing remote
+    settings.
     """
     _write_changes(api, repository_changes)
     remaining = _repository_changes(api, repo, repository)
@@ -636,11 +670,20 @@ def apply(
         ordered = sorted(
             current, key=lambda change: change.body.get("target") == "branch"
         )
+        pending = list(current)
         for change in ordered:
             if change.body.get("target") == "branch" and check_ready(api, repo) != head:
                 message = "main moved during apply; preview and verify the new commit."
                 raise SettingsError(message)
+            # A scan or an earlier write can leave the approved plan stale.
+            existing, unmanaged = _ruleset_inventory(api, repo, rulesets)
+            if set(unmanaged) != set(approved_unmanaged) or (
+                _ruleset_changes(api, repo, rulesets, existing) != pending
+            ):
+                message = "Rulesets changed during apply; preview and approve again."
+                raise SettingsError(message)
             _write_changes(api, [change])
+            pending.remove(change)
     existing, unmanaged = _ruleset_inventory(api, repo, rulesets)
     if set(unmanaged) != set(approved_unmanaged):
         message = "Unmanaged rulesets changed during apply; inspect them."

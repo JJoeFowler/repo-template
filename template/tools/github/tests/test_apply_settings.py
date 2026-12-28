@@ -19,11 +19,14 @@ sys.modules["apply_settings"] = settings
 SPEC.loader.exec_module(settings)
 
 REPO = "owner/name"
-SETTINGS_DIR = settings.SETTINGS_DIR
+# The settings this repository really uses, which anyone may change.
+REPOSITORY_SETTINGS_DIR = settings.SETTINGS_DIR
+# A fixed copy for testing the script, so changing the real ones can't fail a test.
+SETTINGS_DIR = Path(__file__).resolve().parent / "fixtures" / "settings"
 
 
 def wanted_rulesets() -> list[dict[str, Any]]:
-    """Read the rulesets the script applies, from the settings file itself."""
+    """Read the rulesets the script applies in these tests."""
     text = (SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
     rulesets: list[dict[str, Any]] = json.loads(text)
     return rulesets
@@ -186,6 +189,12 @@ class FakeGitHub:
             assert self.scan_workflow == "active"
         else:
             self.code_scanning.update(body)
+
+
+@pytest.fixture(autouse=True)
+def fixed_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apply the fixed copy of the settings unless a test names another folder."""
+    monkeypatch.setattr(settings, "SETTINGS_DIR", SETTINGS_DIR)
 
 
 @pytest.fixture(autouse=True)
@@ -556,17 +565,30 @@ def test_a_failed_call_stops_the_run(capsys: pytest.CaptureFixture[str]) -> None
 
 def test_the_required_check_is_the_one_the_workflow_reports() -> None:
     """Requiring a check name the workflow never reports would block merges."""
-    # Arrange: the workflow and the branch ruleset's check rule.
+    # Arrange: the workflow and this repository's own rulesets.
     workflow = SCRIPT.parents[2] / ".github" / "workflows" / "ci.yml"
-    rules = wanted_rulesets()[0]["rules"]
+    text = (REPOSITORY_SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
 
-    # Act: find the required names.
-    checks = next(r for r in rules if r["type"] == "required_status_checks")
-    contexts = [c["context"] for c in checks["parameters"]["required_status_checks"]]
+    # Act: find every required name, in whichever ruleset it is.
+    contexts = {
+        check["context"]
+        for ruleset in json.loads(text)
+        for rule in ruleset["rules"]
+        if rule["type"] == "required_status_checks"
+        for check in rule["parameters"]["required_status_checks"]
+    }
 
     # Assert: one name, the same everywhere.
     assert f"name: {settings.REQUIRED_CHECK}" in workflow.read_text(encoding="utf-8")
-    assert contexts == [settings.REQUIRED_CHECK]
+    assert contexts == {settings.REQUIRED_CHECK}
+
+
+def test_this_repositorys_own_settings_are_accepted() -> None:
+    """A mistake in the real files fails here, not when someone applies them."""
+    # Act and assert: the script reads both files without refusing them.
+    repository, rulesets = settings._load_settings(REPOSITORY_SETTINGS_DIR)
+    assert repository
+    assert rulesets
 
 
 def fake_gh(
@@ -847,6 +869,118 @@ def test_invalid_switch_settings_refuse_every_write(
     # Assert: malformed or contradictory settings cannot leave partial changes.
     assert code == 1
     assert github.writes == []
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        None,
+        {},
+        {"code_scanning_tools": []},
+        {"code_scanning_tools": [None]},
+        {"code_scanning_tools": [{"alerts_threshold": "errors"}]},
+        {"code_scanning_tools": [{"tool": " "}]},
+    ],
+)
+def test_an_incomplete_scan_rule_refuses_every_write(
+    tmp_path: Path,
+    parameters: dict[str, Any] | None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A scan rule without a named tool stops the run before anything changes."""
+    # Arrange: valid files, except for what the scan rule says.
+    github = FakeGitHub()
+    rulesets = wanted_rulesets()
+    rule = next(r for r in rulesets[0]["rules"] if r["type"] == "code_scanning")
+    rule["parameters"] = parameters
+    (tmp_path / "rulesets.json").write_text(json.dumps(rulesets), encoding="utf-8")
+    (tmp_path / "repository.json").write_bytes(
+        (SETTINGS_DIR / "repository.json").read_bytes()
+    )
+
+    # Act: try to apply.
+    code = run(github, "--apply", "--settings-dir", str(tmp_path))
+
+    # Assert: refused with the ruleset named, and nothing written.
+    assert code == 1
+    assert github.writes == []
+    assert "invalid scan tools in ('main', 'branch')" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "second"),
+    [
+        ("rulesets.json", '"enforcement": "active"', '"enforcement": "disabled"'),
+        ("repository.json", '"status": "enabled"', '"status": "disabled"'),
+        (
+            "repository.json",
+            '"private_vulnerability_reporting": true',
+            '"private_vulnerability_reporting": false',
+        ),
+    ],
+)
+def test_a_setting_given_twice_refuses_every_write(
+    tmp_path: Path,
+    name: str,
+    first: str,
+    second: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """JSON keeps the last of two values, which could quietly turn protection off."""
+    # Arrange: valid files, except for one setting given twice, as a merge can leave.
+    github = FakeGitHub()
+    for path in SETTINGS_DIR.iterdir():
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    text = (tmp_path / name).read_text(encoding="utf-8")
+    assert first in text
+    changed = text.replace(first, f"{first}, {second}", 1)
+    (tmp_path / name).write_text(changed, encoding="utf-8")
+
+    # Act: try to apply.
+    code = run(github, "--apply", "--settings-dir", str(tmp_path))
+
+    # Assert: refused with the file and the setting named, and nothing written.
+    assert code == 1
+    assert github.writes == []
+    error = capsys.readouterr().err
+    assert name in error
+    assert f"duplicate JSON key '{first.split(chr(34))[1]}'" in error
+
+
+@pytest.mark.parametrize("change", ["edited", "added"])
+def test_a_ruleset_changed_during_the_scan_is_not_overwritten(
+    change: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Someone else's change while the script waits stops it before any ruleset."""
+    # Arrange: main's ruleset already needs a correction, and its commit a scan.
+    github = FakeGitHub()
+    assert run(github, "--apply") == 0
+    main_id = next(i for i, rule in github.rulesets.items() if rule["name"] == "main")
+    github.rulesets[main_id] = copy.deepcopy(github.rulesets[main_id])
+    github.rulesets[main_id]["enforcement"] = "evaluate"
+    github.first_scan_delay = 2
+    github.writes.clear()
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        """Make the other person's change while the script waits for the scan."""
+        if "/code-scanning/analyses?" in path and github.first_scan_delay == 1:
+            if change == "edited":
+                github.rulesets[main_id]["rules"].append(
+                    {"type": "required_signatures"}
+                )
+            else:
+                github.rulesets[99] = {"name": "Theirs", "target": "branch"}
+        return github(method, path, body)
+
+    # Act: apply.
+    code = settings.main(["--repo", REPO, "--apply"], api=api)
+
+    # Assert: it stopped and wrote no ruleset, so their change is still there.
+    assert code == 1
+    assert not any(path.startswith("rulesets") for _, path in github.writes)
+    if change == "edited":
+        assert {"type": "required_signatures"} in github.rulesets[main_id]["rules"]
+    assert "Rulesets changed during apply" in capsys.readouterr().err
 
 
 def test_gh_api_invalid_json_stops_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:

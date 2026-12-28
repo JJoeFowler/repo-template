@@ -708,6 +708,12 @@ def test_every_language_combination_renders_a_valid_layout(
         "tools/github/tests/test_apply_settings.py",
     ):
         assert (repository / path).is_file(), path
+    # The settings script's tests use a fixed copy, so a repository can change its own
+    # settings. Here in the template the two must agree, so the tests cover what ships.
+    for name in ("repository.json", "rulesets.json"):
+        shipped = repository / ".github/settings" / name
+        fixed = repository / "tools/github/tests/fixtures/settings" / name
+        assert fixed.read_bytes() == shipped.read_bytes(), name
     rulesets = json.loads(
         (repository / ".github/settings/rulesets.json").read_text(encoding="utf-8")
     )
