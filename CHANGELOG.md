@@ -16,6 +16,12 @@ All notable changes to the template are recorded here, for the maintainer decidi
 - The protection the commit message guide describes: a pull request's branch is rebased onto `main` and must be up to date before merging, an approval is dismissed by a new push, CodeQL's analysis of `main` is checked before its results are required, and no branch is deleted, merged ones included, unless it has first been archived under an `archive/` tag, which a new ruleset protects.
 - Every rebase starts with a local copy of the branch, which is kept and never pushed. The rebase stops if the branch on GitHub holds commits the copy doesn't, and the push names both the reviewed commit it sends and the exact commit it may replace. Git settings that would move the saved copy or publish extra tags are switched off for these commands.
 - Rewriting `main` or moving a tag is a last resort that needs the maintainer's explicit approval, such as for a pushed secret, where the guide said it's never done.
+- The Python tools in `tools/` follow the whole Python style guide, in their code as well as their comments. Nothing to do by hand.
+
+### Fixed
+
+- `tools/ci/decide_jobs.py`, `tools/markdown/check_markdown.py`, and `tools/settings-guide/sync_settings_guide.py` exit with status 2 and an error message when they can't run, such as when Git fails or a file isn't UTF-8. They used to end with a traceback and status 1, which means that a check found a problem.
+- `tools/ci/decide_jobs.py` stops when Git can't say what a pull request's merge commit is built on. It used to skip that check without a word.
 
 ## [0.1.0] - 2026-12-21
 

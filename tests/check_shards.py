@@ -18,22 +18,24 @@ Usage::
 
 where ``RESULTS_FOLDER`` holds one folder per shard, ``windows-shard-1`` and so on,
 each with ``collection.txt`` and ``junit.xml``. The exit status is 0 when all is
-well and 1 otherwise.
+well, 1 when a rule above is broken, and 2 for a usage error.
 """
 
 import argparse
-import sys
 import xml.etree.ElementTree as ElementTree
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Final
 
 # Windows doesn't check out the pinned unwrap-markdown, so its two tests skip there.
-EXPECTED_SKIP_REASONS = ("UNWRAP_MARKDOWN doesn't name unwrap_markdown.py",)
+EXPECTED_SKIP_REASONS: Final = ("UNWRAP_MARKDOWN doesn't name unwrap_markdown.py",)
 
 
 def node_id(classname: str, name: str) -> str:
     """Turn a JUnit test case's class name and name into a pytest node ID.
+
+    Only module-level tests are supported: a test in a class would get a wrong ID.
 
     Args:
         classname: The dotted module path, such as ``tests.test_template``.
@@ -61,16 +63,19 @@ def read_report(report_text: str) -> dict[str, str]:
 
     """
     try:
+        # S314: pytest wrote this report in our own CI run, so it isn't hostile XML.
         root = ElementTree.fromstring(report_text)  # noqa: S314
     except ElementTree.ParseError as parse_error:
         message = f"not a readable JUnit report ({parse_error})"
         raise ValueError(message) from parse_error
+
     outcomes: dict[str, str] = {}
     for case in root.iter("testcase"):
         test_id = node_id(case.get("classname", ""), case.get("name", ""))
         if test_id in outcomes:
             message = f"names {test_id} twice"
             raise ValueError(message)
+
         skipped = case.find("skipped")
         if case.find("failure") is not None or case.find("error") is not None:
             outcomes[test_id] = "failed"
@@ -78,6 +83,7 @@ def read_report(report_text: str) -> dict[str, str]:
             outcomes[test_id] = "skipped: " + skipped.get("message", "")
         else:
             outcomes[test_id] = "passed"
+
     return outcomes
 
 
@@ -113,7 +119,7 @@ def shard_problems(
     """Compare the shards' reports with the suite they collected.
 
     Args:
-        collections: Each shard's full collection, in shard order.
+        collections: Each shard's full collection, in shard order; at least one.
         reports: Each shard's test outcomes, in shard order.
 
     Returns:
@@ -125,13 +131,16 @@ def shard_problems(
     suite = collections[0]
     if not suite:
         problems.append("Shard 1 collected no tests.")
+
     for number, collection in enumerate(collections[1:], start=2):
         if collection != suite:
             problems.append(f"Shard {number} collected a different suite from shard 1.")
+
     ran = Counter(test_id for report in reports for test_id in report)
     for number, report in enumerate(reports, start=1):
         if not report:
             problems.append(f"Shard {number} ran no tests.")
+
     problems.extend(
         f"{test_id} ran in {count} shards."
         for test_id, count in ran.items()
@@ -153,14 +162,15 @@ def shard_problems(
                 problems.append(f"{test_id} failed.")
             elif outcome.startswith("skipped") and not skip_is_expected(outcome):
                 problems.append(f"{test_id} skipped unexpectedly ({outcome}).")
+
     return problems
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argument_list: Sequence[str] | None = None) -> int:
     """Check the shards' uploaded results.
 
     Args:
-        argv: The command-line arguments, without the program name.
+        argument_list: The arguments, or None to read ``sys.argv``.
 
     Returns:
         0 when the shards together ran the whole suite and passed, and 1 otherwise.
@@ -169,7 +179,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("results", type=Path, help="The folder of shard results.")
     parser.add_argument("--shards", type=int, required=True, help="How many shards.")
-    arguments = parser.parse_args(argv)
+    arguments = parser.parse_args(argument_list)
+    if arguments.shards < 1:
+        parser.error("--shards must be at least 1")
+
     collections: list[list[str]] = []
     reports: list[dict[str, str]] = []
     problems: list[str] = []
@@ -184,16 +197,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         except (OSError, ValueError) as read_error:
             problems.append(f"Shard {number}'s results can't be read: {read_error}")
+
     if not problems:
         problems = shard_problems(collections, reports)
+
     for problem in problems:
         print(f"::error::{problem}")
+
     if problems:
         return 1
+
     tests = sum(len(report) for report in reports)
     print(f"The {arguments.shards} shards ran all {tests} tests once each, and passed.")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

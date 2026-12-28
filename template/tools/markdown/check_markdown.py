@@ -65,23 +65,34 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
+from typing import Final, override
 from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-EXCLUSION_FILE_NAME = ".unwrapignore"
-MARKDOWN_SUFFIX = ".md"
+EXCLUSION_FILE_NAME: Final = ".unwrapignore"
+MARKDOWN_SUFFIX: Final = ".md"
+
 # Git's file modes for an ordinary file and an executable one; a symbolic link
 # (120000) or a submodule (160000) is never read.
-REGULAR_FILE_MODES = frozenset({"100644", "100755"})
+REGULAR_FILE_MODES: Final = frozenset({"100644", "100755"})
+
 # The Python unwrap-markdown needs, and how many files go to one run of it.
-UNWRAP_PYTHON_VERSION = "3.14"
-UNWRAP_BATCH_SIZE = 100
+UNWRAP_PYTHON_VERSION: Final = "3.14"
+UNWRAP_BATCH_SIZE: Final = 100
+
+# unwrap-markdown's own exit status for "a file has lines to join".
+UNWRAP_FOUND_LINES_TO_JOIN: Final = 3
+
 # A URL scheme, such as https: or mailto:, marks a link outside the repository.
-URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-EXIT_PROBLEMS_FOUND = 1
-EXIT_CANNOT_RUN = 2
+URL_SCHEME: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+EXIT_PROBLEMS_FOUND: Final = 1
+EXIT_CANNOT_RUN: Final = 2
+
+
+class UnreadableFileError(Exception):
+    """A tracked file can't be read; the message names it and says why."""
 
 
 class ExclusionFileError(Exception):
@@ -95,7 +106,8 @@ class ExclusionPattern:
     Attributes:
         pattern: The pattern exactly as written, including a leading ``!``.
         line_number: Its 1-based line number in the exclusion file.
-        reason: The comment lines of its group, joined with spaces, without ``#``.
+        reason: The comment lines most recently above it in its group, joined with
+            spaces, without ``#``.
 
     """
 
@@ -153,6 +165,7 @@ class AnchorCollector(HTMLParser):
         super().__init__()
         self.anchors: set[str] = set()
 
+    @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Record an element's ``id``, and an ``<a>`` element's ``name``.
 
@@ -192,6 +205,8 @@ def list_tracked_markdown(repository_root: Path) -> tuple[list[str], list[str]]:
         subprocess.CalledProcessError: If Git fails, for example outside a repository.
 
     """
+    # S607: a fixed program found on PATH, with no shell, so no argument is run as
+    # a command.
     completed_process = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--stage"],  # noqa: S607
         cwd=repository_root,
@@ -203,14 +218,17 @@ def list_tracked_markdown(repository_root: Path) -> tuple[list[str], list[str]]:
     for entry in completed_process.stdout.decode("utf-8").split("\0"):
         if not entry:
             continue
+
         # Each entry is "<mode> <object> <stage>\t<path>".
         metadata, _, path = entry.partition("\t")
         if PurePosixPath(path).suffix.lower() != MARKDOWN_SUFFIX:
             continue
+
         if metadata.split(" ", 1)[0] in REGULAR_FILE_MODES:
             markdown_files.append(path)
         else:
             skipped_files.append(path)
+
     return sorted(set(markdown_files)), sorted(set(skipped_files))
 
 
@@ -237,32 +255,37 @@ def parse_exclusion_file(exclusion_text: str) -> list[ExclusionPattern]:
     patterns: list[ExclusionPattern] = []
     reason_lines: list[str] = []
     previous_line_was_pattern = False
-    for line_number, raw_line in enumerate(exclusion_text.splitlines(), start=1):
-        line = raw_line.removesuffix("\r")
+    for line_number, line in enumerate(exclusion_text.splitlines(), start=1):
         if not line.strip():
             reason_lines = []
             previous_line_was_pattern = False
             continue
+
         if line.startswith("#"):
             if previous_line_was_pattern:
                 reason_lines = []
+
             reason_lines.append(line.lstrip("#").strip())
             previous_line_was_pattern = False
             continue
+
         if line != line.strip():
             message = (
                 f"line {line_number}: {line!r} starts or ends with whitespace, which "
                 "Git would treat as part of the file name; remove it"
             )
             raise ExclusionFileError(message)
+
         if not any(reason_lines):
             message = (
                 f"line {line_number}: '{line}' has no comment above it saying why "
                 "its files are exempt"
             )
             raise ExclusionFileError(message)
+
         patterns.append(ExclusionPattern(line, line_number, " ".join(reason_lines)))
         previous_line_was_pattern = True
+
     return patterns
 
 
@@ -283,6 +306,8 @@ def files_ignored_by(
         subprocess.CalledProcessError: If Git fails.
 
     """
+    # S603, S607: a fixed program found on PATH, with no shell, so no argument is run as
+    # a command.
     completed_process = subprocess.run(  # noqa: S603
         [  # noqa: S607
             "git",
@@ -325,12 +350,14 @@ def exempt_markdown_files(
     exclusion_path = repository_root / EXCLUSION_FILE_NAME
     if not exclusion_path.exists():
         return sorted(markdown_files), []
+
     patterns = parse_exclusion_file(exclusion_path.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory() as scratch_folder:
         single_pattern_path = Path(scratch_folder) / "pattern"
         for exclusion_pattern in patterns:
             if exclusion_pattern.pattern.startswith("!"):
                 continue
+
             single_pattern_path.write_text(
                 exclusion_pattern.pattern + "\n", encoding="utf-8"
             )
@@ -343,6 +370,7 @@ def exempt_markdown_files(
                     "remove it, or fix it after a rename"
                 )
                 raise ExclusionFileError(message)
+
     exempt_files = files_ignored_by(repository_root, exclusion_path, markdown_files)
     checked_files = [path for path in markdown_files if path not in exempt_files]
     return sorted(checked_files), sorted(exempt_files)
@@ -362,6 +390,7 @@ def code_block_lines(tokens: Sequence[Token]) -> set[int]:
     for token in tokens:
         if token.type in {"fence", "code_block"} and token.map is not None:
             lines.update(range(token.map[0], token.map[1]))
+
     return lines
 
 
@@ -432,6 +461,7 @@ def inline_text(inline_token: Token) -> str:
             parts.append(child.content)
         elif child.type == "image":
             parts.append(child.content)
+
     return "".join(parts)
 
 
@@ -460,12 +490,16 @@ def anchors_in(tokens: Sequence[Token]) -> Anchors:
             while slug in occurrences:
                 occurrences[base_slug] += 1
                 slug = f"{base_slug}-{occurrences[base_slug]}"
+
             occurrences[slug] = 0
+
         if token.type == "html_block":
             collector.feed(token.content)
+
         for child in token.children or []:
             if child.type == "html_inline":
                 collector.feed(child.content)
+
     collector.close()
     return Anchors(frozenset(occurrences), frozenset(collector.anchors))
 
@@ -485,6 +519,7 @@ def link_targets(tokens: Sequence[Token]) -> list[tuple[int, str]]:
     for token in tokens:
         if token.type != "inline" or token.map is None:
             continue
+
         for child in token.children or []:
             if child.type == "link_open":
                 destination = child.attrGet("href")
@@ -492,8 +527,10 @@ def link_targets(tokens: Sequence[Token]) -> list[tuple[int, str]]:
                 destination = child.attrGet("src")
             else:
                 continue
+
             if isinstance(destination, str):
                 targets.append((token.map[0] + 1, destination))
+
     return targets
 
 
@@ -511,6 +548,8 @@ def tracked_paths_and_folders(repository_root: Path) -> set[str]:
         subprocess.CalledProcessError: If Git fails.
 
     """
+    # S607: a fixed program found on PATH, with no shell, so no argument is run as
+    # a command.
     completed_process = subprocess.run(
         ["git", "ls-files", "-z", "--cached"],  # noqa: S607
         cwd=repository_root,
@@ -521,12 +560,14 @@ def tracked_paths_and_folders(repository_root: Path) -> set[str]:
     for tracked_path in completed_process.stdout.decode("utf-8").split("\0"):
         if not tracked_path:
             continue
+
         paths.add(tracked_path)
         paths.update(
             folder.as_posix()
             for folder in PurePosixPath(tracked_path).parents
             if folder.as_posix() != "."
         )
+
     return paths
 
 
@@ -563,6 +604,7 @@ def link_problems(
     for line_number, target in link_targets(tokens):
         if URL_SCHEME.match(target) or target.startswith("//"):
             continue
+
         path_and_query, _, anchor = target.partition("#")
         decoded_path = unquote(path_and_query.partition("?")[0])
         if not decoded_path:
@@ -571,21 +613,26 @@ def link_problems(
             target_path = (repository_root / decoded_path.lstrip("/")).resolve()
         else:
             target_path = (source_folder / decoded_path).resolve()
+
         if not target_path.is_relative_to(repository_root):
             problems.append(
                 Problem(path, line_number, f"{target}: outside the repository")
             )
             continue
+
         target_key = target_path.relative_to(repository_root).as_posix()
         if target_key == ".":
             target_key = ""
+
         if target_key not in tracked_paths:
             problems.append(
                 Problem(path, line_number, f"{target}: no such tracked file or folder")
             )
             continue
+
         if not anchor or target_key not in anchors_of:
             continue
+
         decoded_anchor = unquote(anchor)
         target_anchors = anchors_of[target_key]
         if (
@@ -595,6 +642,7 @@ def link_problems(
             problems.append(
                 Problem(path, line_number, f"{target}: no heading or anchor named that")
             )
+
     return problems
 
 
@@ -621,6 +669,9 @@ def run_unwrap_markdown(
     statuses: list[int] = []
     for start in range(0, len(files), UNWRAP_BATCH_SIZE):
         batch = files[start : start + UNWRAP_BATCH_SIZE]
+
+        # S603, S607: a fixed program found on PATH, with no shell, so no argument is
+        # run as a command.
         completed_process = subprocess.run(  # noqa: S603
             [  # noqa: S607
                 "uv",
@@ -638,10 +689,14 @@ def run_unwrap_markdown(
             check=False,
         )
         statuses.append(completed_process.returncode)
-    tool_failures = [status for status in statuses if status not in {0, 3}]
+
+    tool_failures = [
+        status for status in statuses if status not in {0, UNWRAP_FOUND_LINES_TO_JOIN}
+    ]
     if tool_failures:
         return tool_failures[0]
-    return 3 if 3 in statuses else 0
+
+    return UNWRAP_FOUND_LINES_TO_JOIN if UNWRAP_FOUND_LINES_TO_JOIN in statuses else 0
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
@@ -672,6 +727,36 @@ def build_argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def read_markdown_files(
+    repository_root: Path, markdown_files: Iterable[str]
+) -> dict[str, str]:
+    """Read every tracked Markdown file.
+
+    Args:
+        repository_root: The repository's root folder.
+        markdown_files: The files' paths, relative to the root.
+
+    Returns:
+        Each file's text, by path.
+
+    Raises:
+        UnreadableFileError: If a file can't be read, for example because it was
+            deleted without telling Git, or isn't UTF-8.
+
+    """
+    texts_of: dict[str, str] = {}
+    for markdown_file in markdown_files:
+        try:
+            text = (repository_root / markdown_file).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as read_error:
+            message = f"{markdown_file} can't be read: {read_error}"
+            raise UnreadableFileError(message) from read_error
+
+        texts_of[markdown_file] = text
+
+    return texts_of
+
+
 def main(argument_list: Sequence[str] | None = None) -> int:
     """Run every check and report what each found.
 
@@ -690,29 +775,35 @@ def main(argument_list: Sequence[str] | None = None) -> int:
         checked_files, exempt_files = exempt_markdown_files(
             repository_root, markdown_files
         )
+        texts_of = read_markdown_files(repository_root, markdown_files)
+        tracked_paths = tracked_paths_and_folders(repository_root)
     except ExclusionFileError as exclusion_error:
         print(f"error: {EXCLUSION_FILE_NAME}: {exclusion_error}", file=sys.stderr)
         return EXIT_CANNOT_RUN
     except subprocess.CalledProcessError as git_error:
         print(f"error: git ls-files failed: {git_error.stderr!r}", file=sys.stderr)
         return EXIT_CANNOT_RUN
+    except UnreadableFileError as unreadable_error:
+        print(f"error: {unreadable_error}", file=sys.stderr)
+        return EXIT_CANNOT_RUN
+    except (OSError, UnicodeDecodeError) as system_error:
+        # Git isn't installed, --root isn't a folder, or .unwrapignore isn't UTF-8.
+        print(f"error: the checks can't run: {system_error}", file=sys.stderr)
+        return EXIT_CANNOT_RUN
+
     for skipped_file in skipped_files:
         print(f"skipped (a symbolic link or submodule, not a file): {skipped_file}")
+
     for exempt_file in exempt_files:
         print(f"exempt from the unwrap and whitespace checks: {exempt_file}")
+
     print(
         f"{len(markdown_files)} tracked Markdown file(s); {len(checked_files)} checked "
         f"for unwrapping and trailing whitespace, {len(exempt_files)} exempt."
     )
     parser = make_parser()
-    tokens_of: dict[str, list[Token]] = {}
-    texts_of: dict[str, str] = {}
-    for markdown_file in markdown_files:
-        text = (repository_root / markdown_file).read_text(encoding="utf-8")
-        texts_of[markdown_file] = text
-        tokens_of[markdown_file] = parser.parse(text)
+    tokens_of = {path: parser.parse(text) for path, text in texts_of.items()}
     anchors_of = {path: anchors_in(tokens) for path, tokens in tokens_of.items()}
-    tracked_paths = tracked_paths_and_folders(repository_root)
     problems: list[Problem] = []
     for checked_file in checked_files:
         problems.extend(
@@ -720,6 +811,7 @@ def main(argument_list: Sequence[str] | None = None) -> int:
                 checked_file, texts_of[checked_file], tokens_of[checked_file]
             )
         )
+
     for markdown_file in markdown_files:
         problems.extend(
             link_problems(
@@ -730,8 +822,10 @@ def main(argument_list: Sequence[str] | None = None) -> int:
                 tracked_paths,
             )
         )
+
     for problem in problems:
         print(f"{problem.path}:{problem.line_number}: {problem.message}")
+
     print(f"{len(problems)} whitespace or link problem(s).")
     unwrap_status = 0
     if arguments.skip_unwrap:
@@ -744,17 +838,20 @@ def main(argument_list: Sequence[str] | None = None) -> int:
         except FileNotFoundError:
             print("error: uv isn't installed; see CONTRIBUTING.md", file=sys.stderr)
             return EXIT_CANNOT_RUN
-        if unwrap_status not in {0, 3}:
+
+        if unwrap_status not in {0, UNWRAP_FOUND_LINES_TO_JOIN}:
             print(f"error: unwrap-markdown exited {unwrap_status}", file=sys.stderr)
             return EXIT_CANNOT_RUN
-    if unwrap_status == 3:
+
+    if unwrap_status == UNWRAP_FOUND_LINES_TO_JOIN:
         print(
             "unwrap-markdown found lines to join. Run it with --write on the files it "
             "names, review the result, and commit it; if lines must stay separate, end "
             "each one except the last with a backslash (see docs/style/content.md)."
         )
+
     return EXIT_PROBLEMS_FOUND if problems or unwrap_status else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

@@ -12,20 +12,24 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Final
 
 # The tool is a standalone script, not an installed package, so the tests load it from
 # its file, the same way it runs.
-TOOL_PATH = Path(__file__).resolve().parents[1] / "sync_settings_guide.py"
+TOOL_PATH: Final = Path(__file__).resolve().parents[1] / "sync_settings_guide.py"
 _SPECIFICATION = importlib.util.spec_from_file_location(
     "sync_settings_guide", TOOL_PATH
 )
+
 if _SPECIFICATION is None or _SPECIFICATION.loader is None:
     raise ImportError(name=TOOL_PATH.stem, path=str(TOOL_PATH))
+
 sync_settings_guide = importlib.util.module_from_spec(_SPECIFICATION)
 sys.modules["sync_settings_guide"] = sync_settings_guide
 _SPECIFICATION.loader.exec_module(sync_settings_guide)
 
-BRACE_ENTRY = """### 1. Method declaration
+# One catalog entry as the guide writes it, with a value line no configuration gives.
+BRACE_ENTRY: Final = """### 1. Method declaration
 
 - **EditorConfig key names:** `csharp_brace_style`, `resharper_csharp_brace_style`
 - **Current template value:** placeholder
@@ -63,7 +67,7 @@ def test_describe_current_value_reports_the_pinned_key_and_its_section() -> None
     # Arrange: an .editorconfig that sets only the ReSharper spelling of the brace key,
     # with a value that a synonym lookup or a default would never produce.
     values = sync_settings_guide.read_values_for_csharp(
-        "[*.cs]\nresharper_csharp_brace_style = next_line\n"
+        "[*.cs]\nresharper_csharp_brace_style = pico\n"
     )
 
     # Act: describe the setting from its full list of synonymous key names, as the
@@ -76,7 +80,7 @@ def test_describe_current_value_reports_the_pinned_key_and_its_section() -> None
     # came from, which rules out listing every synonym or reporting a default.
     assert current_value_line == (
         "- **Current template value:** "
-        "`resharper_csharp_brace_style = next_line` "
+        "`resharper_csharp_brace_style = pico` "
         "in the template's `[*.cs]` section"
     )
 
@@ -99,7 +103,11 @@ def test_describe_current_value_never_invents_a_value_for_an_unpinned_setting() 
 
     # Assert: the line is the fixed not-pinned wording, which names no value, so the
     # tool can't have filled in a default from anywhere.
-    assert current_value_line == sync_settings_guide.UNPINNED_VALUE_LINE
+    assert current_value_line == (
+        "- **Current template value:** Not pinned. The effective value comes from "
+        "ReSharper's defaults or a personal settings layer; check it in "
+        "ReSharper's File Formatting Info rather than assuming one."
+    )
 
 
 def test_check_mode_reports_drift_after_a_configuration_change(tmp_path: Path) -> None:
@@ -148,3 +156,39 @@ def test_check_mode_passes_once_the_guide_is_regenerated(tmp_path: Path) -> None
     assert "`resharper_csharp_brace_style = next_line`" in catalog_path.read_text(
         encoding="utf-8"
     )
+
+
+def test_check_mode_cannot_run_without_the_guide_folder(tmp_path: Path) -> None:
+    """A missing guide folder gives status 2, not "out of date".
+
+    Status 1 tells people to regenerate the guide, which can't help when the folder was
+    moved or the tool was started in the wrong place.
+    """
+    # Arrange: a repository with only its .editorconfig, and no guide folder.
+    (tmp_path / ".editorconfig").write_text(
+        "[*.cs]\nindent_size = 4\n", encoding="utf-8"
+    )
+
+    # Act: run the check as CI does.
+    exit_status = sync_settings_guide.main(["--root", str(tmp_path), "--check"])
+
+    # Assert: status 2, the documented status for a guide that couldn't be read.
+    assert exit_status == 2
+
+
+def test_check_mode_cannot_run_when_a_guide_file_is_not_utf_8(tmp_path: Path) -> None:
+    """A guide file saved in another encoding gives status 2, not a traceback.
+
+    A traceback ends with status 1, which this tool uses for a guide that is out of
+    date.
+    """
+    # Arrange: a repository whose catalog holds a byte that UTF-8 doesn't allow there,
+    # as an editor set to an old Windows encoding would write it.
+    catalog_path = write_repository(tmp_path, "[*.cs]\nindent_size = 4\n")
+    catalog_path.write_bytes("Caf\u00e9\n".encode("latin-1"))
+
+    # Act: run the check as CI does.
+    exit_status = sync_settings_guide.main(["--root", str(tmp_path), "--check"])
+
+    # Assert: status 2, the documented status for a guide that couldn't be read.
+    assert exit_status == 2
