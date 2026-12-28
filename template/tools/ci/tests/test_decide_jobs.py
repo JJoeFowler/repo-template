@@ -17,7 +17,7 @@ import importlib.util
 import subprocess
 import sys
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -28,9 +28,14 @@ _SPECIFICATION = importlib.util.spec_from_file_location("decide_jobs", TOOL_PATH
 if _SPECIFICATION is None or _SPECIFICATION.loader is None:
     raise ImportError(name=TOOL_PATH.stem, path=str(TOOL_PATH))
 
-decide_jobs = importlib.util.module_from_spec(_SPECIFICATION)
-sys.modules["decide_jobs"] = decide_jobs
-_SPECIFICATION.loader.exec_module(decide_jobs)
+# mypy can't see what the loading below gives, and would accept any use of it. This
+# import shows it the script's real types, and never runs.
+if TYPE_CHECKING:
+    import decide_jobs
+else:
+    decide_jobs = importlib.util.module_from_spec(_SPECIFICATION)
+    sys.modules["decide_jobs"] = decide_jobs
+    _SPECIFICATION.loader.exec_module(decide_jobs)
 
 # Every repository has its tools project; the cases below add to this.
 TOOLS: Final = ["tools/pyproject.toml", "tools/uv.lock"]
@@ -393,13 +398,17 @@ def test_answers_are_read_from_the_file_copier_writes() -> None:
     )
 
 
-# Each case breaks the file in one way: YAML that can't be read, YAML that isn't a list
-# of answers, a value outside the choices, an answer left out, a license that kind can't
+# Each case breaks the file in one way: YAML that can't be read, three kinds of YAML for
+# which PyYAML raises Python's own errors instead of its own, YAML that isn't a list of
+# answers, a value outside the choices, an answer left out, a license that kind can't
 # have, and something given twice, where YAML would quietly keep one.
 @pytest.mark.parametrize(
     ("bad_text", "expected_message"),
     [
         pytest.param("languages: [python", "isn't valid YAML", id="not-yaml"),
+        pytest.param("? [a, b]\n: c\n", "isn't valid YAML", id="list-as-a-key"),
+        pytest.param("when: 2026-13-45\n", "isn't valid YAML", id="impossible-date"),
+        pytest.param("on: !!bool maybe\n", "isn't valid YAML", id="not-yes-or-no"),
         pytest.param("- just\n- a list\n", "doesn't hold", id="not-a-mapping"),
         pytest.param(
             "repo_kind: library\nlicense: mit\nlanguages: []\n",
@@ -518,8 +527,8 @@ def test_workflow_rendered_for_other_answers_fails() -> None:
     ],
 )
 def test_transition_from_the_base_allows_only_additions(
-    base: object,
-    now: object,
+    base: decide_jobs.Answers,
+    now: decide_jobs.Answers,
     base_files: list[str],
     files_now: list[str],
     expected_messages: list[str],
@@ -1023,8 +1032,15 @@ def test_command_line_refuses_a_missing_base_except_on_a_first_push(
 DOCUMENTATION_ANSWERS: Final = answers_text("documentation", "content-reserved", [])
 
 
-# The same damage, followed by an honest repair and by a change that uses the damage to
-# get around the rules.
+# Two kinds of damage, text that isn't YAML and a byte that isn't UTF-8, each followed
+# by an honest repair and by a change that uses the damage to get around the rules.
+@pytest.mark.parametrize(
+    "damaged_answers",
+    [
+        pytest.param(b"repo_kind: [broken\n", id="not-yaml"),
+        pytest.param(b"\xff\n", id="not-utf-8"),
+    ],
+)
 @pytest.mark.parametrize(
     ("final_answers", "final_files", "expected_status"),
     [
@@ -1051,6 +1067,7 @@ DOCUMENTATION_ANSWERS: Final = answers_text("documentation", "content-reserved",
 def test_command_line_compares_with_the_last_usable_answers_after_damage(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    damaged_answers: bytes,
     final_answers: str,
     final_files: dict[str, str | None],
     expected_status: int,
@@ -1066,9 +1083,10 @@ def test_command_line_compares_with_the_last_usable_answers_after_damage(
     # case's change. The base will be the broken one, which has no answers to compare
     # with.
     commit_files(tmp_path, PYTHON_REPOSITORY, "setup")
-    damaged_revision = commit_files(
-        tmp_path, {".copier-answers.yml": "repo_kind: [broken\n"}, "damage"
-    )
+    (tmp_path / ".copier-answers.yml").write_bytes(damaged_answers)
+    git(tmp_path, "commit", "--quiet", "--all", "-m", "damage")
+    damaged_revision = git(tmp_path, "rev-parse", "HEAD").strip()
+
     final_languages = decide_jobs.parse_answers(final_answers).languages
     commit_files(
         tmp_path, {".copier-answers.yml": final_answers, **final_files}, "change"

@@ -84,10 +84,10 @@ import argparse
 import os
 import re
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, override
+from typing import Final, override
 
 import yaml
 
@@ -201,7 +201,7 @@ class UniqueKeyLoader(yaml.SafeLoader):
     @override
     def construct_mapping(
         self, node: yaml.MappingNode, deep: bool = False
-    ) -> dict[Any, Any]:
+    ) -> dict[Hashable, object]:
         """Build a mapping, refusing a key that appears twice.
 
         Args:
@@ -212,13 +212,22 @@ class UniqueKeyLoader(yaml.SafeLoader):
             The mapping.
 
         Raises:
-            yaml.constructor.ConstructorError: If a key appears twice.
+            yaml.constructor.ConstructorError: If a key appears twice, or is a list or
+                a mapping.
 
         """
-        # Any, here and in the result, because PyYAML declares this method that way.
-        seen_keys: set[Any] = set()
+        seen_keys: set[Hashable] = set()
         for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=deep)
+            key: object = self.construct_object(key_node, deep=deep)
+
+            # YAML allows a list or a mapping as a key, but Python can't look one up.
+            # PyYAML refuses it too, but only later, after this loop had crashed.
+            if not isinstance(key, Hashable):
+                message = "a key must be a single value, not a list or a mapping"
+                raise yaml.constructor.ConstructorError(
+                    None, None, message, key_node.start_mark
+                )
+
             if key in seen_keys:
                 message = f"the key {key!r} appears twice"
                 raise yaml.constructor.ConstructorError(
@@ -227,7 +236,8 @@ class UniqueKeyLoader(yaml.SafeLoader):
 
             seen_keys.add(key)
 
-        return super().construct_mapping(node, deep=deep)
+        mapping: dict[Hashable, object] = super().construct_mapping(node, deep=deep)
+        return mapping
 
 
 def parse_answers(answers_text: str) -> Answers:
@@ -248,7 +258,9 @@ def parse_answers(answers_text: str) -> Answers:
     try:
         # S506 wants SafeLoader; UniqueKeyLoader is a subclass of it.
         loaded = yaml.load(answers_text, Loader=UniqueKeyLoader)  # noqa: S506
-    except yaml.YAMLError as yaml_error:
+    except (yaml.YAMLError, ValueError, KeyError) as yaml_error:
+        # PyYAML lets Python's own errors through for a value it can't convert, such as
+        # the date 2026-13-45.
         message = f"it isn't valid YAML: {yaml_error}"
         raise AnswersError(message) from yaml_error
 
@@ -761,6 +773,32 @@ def file_at_revision(repository_root: Path, revision: str, path: str) -> str | N
     return completed_process.stdout.decode("utf-8")
 
 
+def answers_at_revision(repository_root: Path, revision: str) -> Answers | None:
+    """Read the answers as they were at a revision, if they were usable.
+
+    A damaged file counts as no answers, not as an error, so that a change that repairs
+    it can still be compared with the newest usable answers before the damage.
+
+    Args:
+        repository_root: The repository's top-level folder.
+        revision: A commit.
+
+    Returns:
+        The answers, or None when the revision has no answers file, or its file isn't
+        UTF-8 or can't be parsed.
+
+    Raises:
+        RevisionReadError: If Git can't read the file. That says nothing about what is
+            in it, so it isn't treated as damage.
+
+    """
+    try:
+        answers_text = file_at_revision(repository_root, revision, ANSWERS_FILE)
+        return None if answers_text is None else parse_answers(answers_text)
+    except (AnswersError, UnicodeDecodeError):
+        return None
+
+
 def last_usable_answers(
     repository_root: Path, base_revision: str
 ) -> tuple[str, Answers] | None:
@@ -795,14 +833,9 @@ def last_usable_answers(
     history.check_returncode()
     commits = history.stdout.decode("utf-8").split()
     for commit in commits:
-        answers_text = file_at_revision(repository_root, commit, ANSWERS_FILE)
-        if answers_text is None:
-            continue
-
-        try:
-            return commit, parse_answers(answers_text)
-        except AnswersError:
-            continue
+        answers = answers_at_revision(repository_root, commit)
+        if answers is not None:
+            return commit, answers
 
     if commits:
         message = (
@@ -849,13 +882,7 @@ def base_comparison_errors(
         return [], False
 
     baseline_revision = base_revision
-    base_answers_text = file_at_revision(repository_root, base_revision, ANSWERS_FILE)
-    base_answers: Answers | None = None
-    if base_answers_text is not None:
-        try:
-            base_answers = parse_answers(base_answers_text)
-        except AnswersError:
-            base_answers = None
+    base_answers = answers_at_revision(repository_root, base_revision)
 
     if base_answers is None:
         try:
@@ -1116,7 +1143,7 @@ def check_repository(arguments: argparse.Namespace, repository_root: Path) -> in
         CannotRunError: If the base can't be used or a file can't be read.
         OSError: If Git isn't installed, or the outputs file can't be written.
         subprocess.CalledProcessError: If Git fails.
-        UnicodeDecodeError: If an earlier answers file isn't UTF-8.
+        UnicodeDecodeError: If a tracked file's name isn't UTF-8.
 
     """
     workflow = Answers(arguments.kind, arguments.license, tuple(arguments.languages))

@@ -663,7 +663,7 @@ def run_unwrap_markdown(
         crash is never reported as a formatting problem.
 
     Raises:
-        FileNotFoundError: If ``uv`` isn't installed.
+        OSError: If ``uv`` can't be started, including when it isn't installed.
 
     """
     statuses: list[int] = []
@@ -837,6 +837,9 @@ def main(argument_list: Sequence[str] | None = None) -> int:
             )
         except FileNotFoundError:
             print("error: uv isn't installed; see CONTRIBUTING.md", file=sys.stderr)
+            return EXIT_CANNOT_RUN
+        except OSError as run_error:
+            print(f"error: can't run unwrap-markdown: {run_error}", file=sys.stderr)
             return EXIT_CANNOT_RUN
 
         if unwrap_status not in {0, UNWRAP_FOUND_LINES_TO_JOIN}:
