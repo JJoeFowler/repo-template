@@ -12,27 +12,34 @@ import importlib.util
 import json
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "apply_settings.py"
-SPEC = importlib.util.spec_from_file_location("apply_settings", SCRIPT)
+SCRIPT: Final = Path(__file__).resolve().parents[1] / "apply_settings.py"
+SPEC: Final = importlib.util.spec_from_file_location("apply_settings", SCRIPT)
 assert SPEC is not None
 assert SPEC.loader is not None
 settings = importlib.util.module_from_spec(SPEC)
 sys.modules["apply_settings"] = settings
 SPEC.loader.exec_module(settings)
 
-REPO = "owner/name"
+# Decoded JSON that a test takes apart or changes. It's Any inside, because each test
+# knows the shape it wrote, and checking every level would bury what it's testing.
+type JsonObject = dict[str, Any]
+
+REPO: Final = "owner/name"
+
 # The settings this repository really uses, which anyone may change.
-REPOSITORY_SETTINGS_DIR = settings.SETTINGS_DIR
+REPOSITORY_SETTINGS_DIR: Final = settings.SETTINGS_DIR
+
 # A fixed copy for testing the script, so changing the real ones can't fail a test.
-SETTINGS_DIR = Path(__file__).resolve().parent / "fixtures" / "settings"
+SETTINGS_DIR: Final = Path(__file__).resolve().parent / "fixtures" / "settings"
 
 
-def wanted_rulesets() -> list[dict[str, Any]]:
+def wanted_rulesets() -> list[JsonObject]:
     """Read the fixed copy's rulesets, for a test to use or to change.
 
     Returns:
@@ -40,8 +47,17 @@ def wanted_rulesets() -> list[dict[str, Any]]:
         change it without affecting another. The ``main`` ruleset is first.
     """
     text = (SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
-    rulesets: list[dict[str, Any]] = json.loads(text)
+    rulesets: list[JsonObject] = json.loads(text)
     return rulesets
+
+
+# The API paths of the features that are switched on and off. They come from GitHub's
+# documentation, not from the script, so a wrong path in the script fails a test.
+SWITCH_PATHS: Final = {
+    "vulnerability-alerts",
+    "automated-security-fixes",
+    "private-vulnerability-reporting",
+}
 
 
 class FakeGitHub:
@@ -98,23 +114,25 @@ class FakeGitHub:
         self.analysis_head = self.head
         self.analysis_error = ""
         self.analysis_key = ".github/workflows/codeql.yml:analyze"
-        self.other_analyses: list[dict[str, Any]] = []
-        self.other_check_runs: list[dict[str, Any]] = []
+        self.other_analyses: list[JsonObject] = []
+        self.other_check_runs: list[JsonObject] = []
         self.reads: list[str] = []
         self.ignored: set[str] = set()
         self.refused: set[str] = set()
         self.code_scanning_delay = 0
         self.first_scan_delay = 0
         self.writes: list[tuple[str, str]] = []
-        self.rulesets: dict[int, dict[str, Any]] = {}
+        self.rulesets: dict[int, JsonObject] = {}
         self.switches: set[str] = set()
-        self.repository: dict[str, Any] = {"allow_merge_commit": True}
-        self.workflow: dict[str, Any] = {"default_workflow_permissions": "write"}
-        self.code_scanning: dict[str, Any] = {"state": "configured"}
+        self.repository: JsonObject = {"allow_merge_commit": True}
+        self.workflow: JsonObject = {"default_workflow_permissions": "write"}
+        self.code_scanning: JsonObject = {"state": "configured"}
         self.scan_workflow = "disabled_manually"
-        self.scan_runs: list[dict[str, Any]] = []
+        self.scan_runs: list[JsonObject] = []
 
-    def __call__(self, method: str, path: str, body: Any = None) -> Any:
+    def __call__(
+        self, method: str, path: str, body: JsonObject | None = None
+    ) -> object:
         """Answer one API call the way ``gh_api`` would, and record it.
 
         Reads go to ``reads`` and get a deep copy, as a real answer would be, so the
@@ -141,14 +159,17 @@ class FakeGitHub:
             if rest in self.refused:
                 message = f"{method} {path} failed: HTTP 422"
                 raise settings.SettingsError(message)
+
             self.writes.append((method, rest))
             if rest.split("/")[0] not in self.ignored:
                 self._write(method, rest, body)
+
             return None
+
         self.reads.append(rest)
         return copy.deepcopy(self._read(rest))
 
-    def _read(self, rest: str) -> Any:
+    def _read(self, rest: str) -> object:
         """Return what GitHub would answer to a read, in that endpoint's own shape.
 
         The shapes differ, and the script's decisions depend on them. Dependabot alerts
@@ -190,8 +211,10 @@ class FakeGitHub:
                 "permissions": permissions,
             }
             return info | self.repository
+
         if rest == "commits/main":
             return {"sha": self.head}
+
         if rest.startswith(f"commits/{self.head}/check-runs?"):
             return {
                 "total_count": 1 + len(self.other_check_runs),
@@ -206,21 +229,27 @@ class FakeGitHub:
                     *self.other_check_runs,
                 ],
             }
+
         if rest == "actions/workflows/codeql.yml":
             if not self.scan_workflow:
                 raise settings.NotFoundError(rest)
+
             return {"state": self.scan_workflow}
+
         if (
             rest
             == f"actions/workflows/codeql.yml/runs?head_sha={self.head}&per_page=100"
         ):
             return {"workflow_runs": self.scan_runs}
+
         if rest.startswith("code-scanning/analyses?"):
             if self.first_scan_delay:
                 self.first_scan_delay -= 1
                 raise settings.NotFoundError(rest)
+
             if not self.codeql_analysis_ready:
                 raise settings.NotFoundError(rest)
+
             return [
                 {
                     "ref": "refs/heads/main",
@@ -233,32 +262,40 @@ class FakeGitHub:
                 },
                 *self.other_analyses,
             ]
+
         if rest.startswith("rulesets?"):
             return [
                 {"id": number, "name": item["name"], "target": item["target"]}
                 for number, item in self.rulesets.items()
             ]
+
         if rest.startswith("rulesets/"):
             return self.rulesets[int(rest.split("/")[1])]
+
         if rest == "private-vulnerability-reporting":
             return {"enabled": rest in self.switches}
+
         if rest in ("vulnerability-alerts", "automated-security-fixes"):
             if rest not in self.switches:
                 raise settings.NotFoundError(rest)
+
             return (
                 None
                 if rest == "vulnerability-alerts"
                 else {"enabled": True, "paused": False}
             )
+
         if rest == "actions/permissions/workflow":
             return self.workflow
+
         assert rest == "code-scanning/default-setup"
         if self.code_scanning["state"] != "configured" and self.code_scanning_delay:
             self.code_scanning_delay -= 1
             return {"state": "configured"}
+
         return self.code_scanning
 
-    def _write(self, method: str, rest: str, body: Any) -> None:
+    def _write(self, method: str, rest: str, body: JsonObject | None) -> None:
         """Carry out a write, so that later reads show its effect.
 
         It also checks the order of the script's work, which is what keeps a real
@@ -278,13 +315,15 @@ class FakeGitHub:
             rest: The path below ``repos/owner/name``, or an empty string for the
                 repository itself. A path not listed here is taken to be CodeQL's
                 default setup.
-            body: The values to store.
+            body: The values to store, or None for a write that sends nothing, such as a
+                switch.
 
         Raises:
             AssertionError: The write came before something it depends on.
         """
+        values = {} if body is None else body
         if rest == "rulesets":
-            if body["name"] == "main":
+            if values["name"] == "main":
                 assert self.code_scanning["state"] == "not-configured"
                 assert self.scan_workflow == "active"
                 assert self.code_scanning_delay == 0
@@ -292,27 +331,28 @@ class FakeGitHub:
                 assert self.codeql_analysis_ready
                 assert self.analysis_head == self.head
                 assert self.analysis_error == ""
-            self.rulesets[len(self.rulesets) + 1] = body | {
+
+            self.rulesets[len(self.rulesets) + 1] = values | {
                 "id": len(self.rulesets) + 1
             }
         elif rest.startswith("rulesets/"):
-            self.rulesets[int(rest.split("/")[1])] = body
-        elif rest in settings.SWITCHES.values():
+            self.rulesets[int(rest.split("/")[1])] = values
+        elif rest in SWITCH_PATHS:
             if method == "DELETE":
                 self.switches.discard(rest)
             else:
                 self.switches.add(rest)
         elif not rest:
-            self.repository.update(body)
+            self.repository.update(values)
         elif rest == "actions/permissions/workflow":
-            self.workflow.update(body)
+            self.workflow.update(values)
         elif rest == "actions/workflows/codeql.yml/enable":
             self.scan_workflow = "active"
         elif rest == "actions/workflows/codeql.yml/dispatches":
-            assert body == {"ref": "main"}
+            assert values == {"ref": "main"}
             assert self.scan_workflow == "active"
         else:
-            self.code_scanning.update(body)
+            self.code_scanning.update(values)
 
 
 @pytest.fixture(autouse=True)
@@ -375,7 +415,37 @@ def test_preview_changes_nothing(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Nothing was changed" in capsys.readouterr().out
 
 
-def test_apply_sets_everything_then_a_second_run_changes_nothing() -> None:
+def test_apply_to_a_new_repository_sets_everything() -> None:
+    """One run gives a new repository every ruleset and every feature.
+
+    A new repository protects nothing, and people trust a run that reports success. If
+    one ruleset were skipped without a word, main or a release tag would stay open to
+    change while everyone believed otherwise.
+    """
+    # Arrange: a new repository, so that nothing is there unless this run created it.
+    github = FakeGitHub()
+
+    # Act: apply once, since a person setting up a repository runs it once.
+    code = run(github, "--apply")
+
+    # Assert: all four rulesets and all three switches are there. The names are written
+    # out, so a ruleset that is skipped can't go unnoticed, and main is last because
+    # it's the one that can block merging.
+    assert code == 0
+    assert [item["name"] for item in github.rulesets.values()] == [
+        "Release Tags",
+        "Archive Tags",
+        "Release Tag Creation",
+        "main",
+    ]
+    assert github.switches == {
+        "vulnerability-alerts",
+        "automated-security-fixes",
+        "private-vulnerability-reporting",
+    }
+
+
+def test_apply_to_a_finished_repository_changes_nothing() -> None:
     """One run finishes the setup, and running again is harmless.
 
     People run the script again after each template update, or when they aren't sure the
@@ -383,33 +453,20 @@ def test_apply_sets_everything_then_a_second_run_changes_nothing() -> None:
     rewrite its protection for no reason, and a real difference would be lost among the
     false ones.
     """
-    # Arrange: a new repository, so that the first run has to create everything and
-    # leaves exactly the state that the second run must recognize.
+    # Arrange: a repository set up by the script itself, so what it has is exactly what
+    # a first run leaves. The record of writes is cleared, so it holds only the second
+    # run's.
     github = FakeGitHub()
-
-    # Act: apply once, from the starting point every new repository has.
-    first = run(github, "--apply")
-
-    # Assert: all four rulesets and all three switches are there. The names are written
-    # out, so a ruleset that is skipped can't go unnoticed, and main is last because
-    # it's the one that can block merging.
-    assert first == 0
-    assert [item["name"] for item in github.rulesets.values()] == [
-        "Release Tags",
-        "Archive Tags",
-        "Release Tag Creation",
-        "main",
-    ]
-    assert github.switches == set(settings.SWITCHES.values())
-
-    # Act: apply again to the result, with the record of writes cleared so that it holds
-    # only what this second run does.
+    assert run(github, "--apply") == 0
     github.writes.clear()
-    second = run(github, "--apply")
+
+    # Act: apply the same settings again, because it's writing that has to be avoided,
+    # and a preview never writes.
+    code = run(github, "--apply")
 
     # Assert: success with no writes at all. A script that sends its settings every time
     # would reach the same final state, so only the empty record tells the two apart.
-    assert second == 0
+    assert code == 0
     assert github.writes == []
 
 
@@ -451,7 +508,11 @@ def test_a_changed_ruleset_is_updated_in_place() -> None:
     # Everything else already matches, so any other write would be a mistake.
     github = FakeGitHub()
     run(github, "--apply")
-    main_id = next(i for i, rule in github.rulesets.items() if rule["name"] == "main")
+    main_id = next(
+        ruleset_id
+        for ruleset_id, ruleset in github.rulesets.items()
+        if ruleset["name"] == "main"
+    )
     github.rulesets[main_id]["rules"].append({"type": "required_signatures"})
     github.writes.clear()
 
@@ -500,14 +561,18 @@ def test_keys_github_adds_and_list_order_are_not_differences() -> None:
     # both at the top and inside a rule, because ignoring them in one place wouldn't
     # show that the other works, and its rules are in the opposite order.
     main = wanted_rulesets()[0]
-    live: dict[str, Any] = copy.deepcopy(main)
+    live: JsonObject = copy.deepcopy(main)
     live.update(id=7, created_at="2026-01-01")
     live["rules"].reverse()
     live["rules"][0]["parameters"]["added_by_github_later"] = True
 
-    # Act and assert: no differences. A plain equality check would report every one of
-    # these changes.
-    assert settings.differences(main, live, "main") == []
+    # Act: compare them directly, because a run would also write and read back, and then
+    # it wouldn't be clear which step went wrong.
+    lines = settings.differences(main, live, "main")
+
+    # Assert: no differences. A plain equality check would report every one of these
+    # changes.
+    assert lines == []
 
 
 # One case for each kind of item with its own way of being recognized: a required check
@@ -516,13 +581,20 @@ def test_keys_github_adds_and_list_order_are_not_differences() -> None:
 @pytest.mark.parametrize(
     "item",
     [
-        {"context": "all checks", "integration_id": 1},
-        {"tool": "CodeQL", "alerts_threshold": "errors"},
-        {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"},
+        pytest.param(
+            {"context": "all checks", "integration_id": 1}, id="required-check"
+        ),
+        pytest.param(
+            {"tool": "CodeQL", "alerts_threshold": "errors"}, id="scanning-tool"
+        ),
+        pytest.param(
+            {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"},
+            id="bypass-actor",
+        ),
     ],
 )
 def test_a_key_github_adds_to_a_list_item_is_not_a_difference(
-    item: dict[str, Any],
+    item: JsonObject,
 ) -> None:
     """A new field on a known list item doesn't make it a different item.
 
@@ -534,9 +606,11 @@ def test_a_key_github_adds_to_a_list_item_is_not_a_difference(
     # GitHub's API could send.
     live = item | {"added_by_github_later": True}
 
-    # Act and assert: no differences, inside a list because that's where the matching
-    # happens. Matching by the whole value would report two.
-    assert settings.differences([item], [live], "items") == []
+    # Act: compare them inside lists, because that's where the matching happens.
+    lines = settings.differences([item], [live], "items")
+
+    # Assert: no differences. Matching by the whole value would report two.
+    assert lines == []
 
 
 def test_a_changed_field_of_a_list_item_is_named() -> None:
@@ -625,15 +699,27 @@ def test_a_settings_file_with_conflict_markers_is_named(
 @pytest.mark.parametrize(
     ("attribute", "value", "message"),
     [
-        ("fork", True, "is a fork"),
-        ("admin", False, "no admin rights"),
-        ("check_conclusion", "failure", "no passing 'all checks' run"),
-        ("check_conclusion", "skipped", "no passing"),
-        ("check_app", 999, "no passing"),
-        ("check_status", "in_progress", "no passing"),
-        ("check_head", "b" * 40, "no passing"),
-        ("check_name", "other check", "no passing"),
-        ("default_branch", "develop", "default branch to be main"),
+        pytest.param("fork", True, "is a fork", id="fork"),
+        pytest.param("admin", False, "no admin rights", id="no-admin-rights"),
+        pytest.param(
+            "check_conclusion",
+            "failure",
+            "no passing 'all checks' run",
+            id="failed-check",
+        ),
+        pytest.param("check_conclusion", "skipped", "no passing", id="skipped-check"),
+        pytest.param("check_app", 999, "no passing", id="check-from-another-app"),
+        pytest.param(
+            "check_status", "in_progress", "no passing", id="unfinished-check"
+        ),
+        pytest.param("check_head", "b" * 40, "no passing", id="check-on-older-commit"),
+        pytest.param("check_name", "other check", "no passing", id="another-check"),
+        pytest.param(
+            "default_branch",
+            "develop",
+            "default branch to be main",
+            id="another-default-branch",
+        ),
     ],
 )
 def test_apply_refuses_a_repository_that_is_not_ready(
@@ -641,17 +727,17 @@ def test_apply_refuses_a_repository_that_is_not_ready(
 ) -> None:
     """Protection is never applied where it would lock people out.
 
-    Once main requires a passing check, a repository without one can't merge anything. A
-    fork, another default branch, or a missing right would also fail, but only after
-    some settings had been changed.
+    Once main requires a passing check, a repository without one can't merge anything.
+    Without admin rights nothing could be written, and in a fork, or with another
+    default branch, the checks that the settings require aren't there to pass.
     """
     # Arrange: a repository that would be accepted, apart from the one attribute that
     # this case changes.
     github = FakeGitHub()
     setattr(github, attribute, value)
 
-    # Act: use --apply, because these conditions only have to hold before writing; a
-    # preview may look at a repository that isn't ready yet.
+    # Act: use --apply, because these conditions only have to hold before writing, apart
+    # from admin rights, which a preview needs too.
     code = run(github, "--apply")
 
     # Assert: refused before the first write, with this case's own reason. Without
@@ -661,6 +747,67 @@ def test_apply_refuses_a_repository_that_is_not_ready(
     error = capsys.readouterr().err
     assert message in error
     assert "Nothing was changed" in error
+
+
+# A name with too many parts, which could reach another part of GitHub's API; a web
+# address, which is what people copy; and a name without its owner.
+@pytest.mark.parametrize(
+    "repo",
+    [
+        pytest.param("owner/name/../other", id="too-many-parts"),
+        pytest.param("https://github.com/owner/name", id="web-address"),
+        pytest.param("name", id="no-owner"),
+    ],
+)
+def test_a_repository_name_of_another_form_is_never_used(
+    repo: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A mistyped repository name is refused before GitHub is asked anything.
+
+    The name becomes part of every request. One that isn't exactly an owner and a name
+    could turn a request for one thing into a request for another.
+    """
+    # Arrange: a repository that is ready, so that only the name can be wrong.
+    github = FakeGitHub()
+
+    # Act: apply, the mode in which a wrong name could do harm.
+    code = settings.main(["--repo", repo, "--apply"], api=github)
+
+    # Assert: refused with no request at all, not even a read, and the message says what
+    # form the name must have.
+    assert code == 1
+    assert github.reads == []
+    assert github.writes == []
+    assert "owner/name" in capsys.readouterr().err
+
+
+def test_an_answer_about_another_repository_stops_the_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Settings are never applied to a repository the person didn't name.
+
+    GitHub sends requests for a renamed repository on to its new name. The person may
+    not know that, so the script asks them to check instead of following along.
+    """
+    # Arrange: a repository that is ready, and that answers under a new name.
+    github = FakeGitHub()
+
+    def renamed_api(method: str, path: str, body: JsonObject | None = None) -> object:
+        """Answer as the stand-in does, but give the repository another name."""
+        answer = github(method, path, body)
+        if method == "GET" and path == f"repos/{REPO}":
+            assert isinstance(answer, dict)
+            answer["full_name"] = "owner/new-name"
+
+        return answer
+
+    # Act: apply, because writing to the wrong repository is the danger.
+    code = settings.main(["--repo", REPO, "--apply"], api=renamed_api)
+
+    # Assert: refused with nothing written, and for this reason.
+    assert code == 1
+    assert github.writes == []
+    assert "different repository" in capsys.readouterr().err
 
 
 def test_a_failure_partway_says_settings_may_be_applied(
@@ -739,9 +886,9 @@ def test_apply_waits_for_the_first_scan(capsys: pytest.CaptureFixture[str]) -> N
 @pytest.mark.parametrize(
     ("branch", "status", "starts"),
     [
-        ("main", "in_progress", False),
-        ("main", "completed", True),
-        ("other", "in_progress", True),
+        pytest.param("main", "in_progress", False, id="main-is-being-scanned"),
+        pytest.param("main", "completed", True, id="scan-of-main-is-over"),
+        pytest.param("other", "in_progress", True, id="scan-is-of-another-branch"),
     ],
 )
 def test_a_scan_is_started_only_when_none_is_running(
@@ -793,6 +940,28 @@ def test_a_switched_off_scan_workflow_is_switched_on() -> None:
     assert github.writes == [("PUT", "actions/workflows/codeql.yml/enable")]
 
 
+def test_a_preview_without_a_scan_workflow_lists_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A preview still works when the CodeQL workflow isn't on main.
+
+    The preview is how a person finds out what is missing. If the 404 for the workflow
+    stopped it, they would get an error in place of the list.
+    """
+    # Arrange: a repository that is ready except that the workflow file hasn't been
+    # merged, which is how it looks before the first pull request.
+    github = FakeGitHub()
+    github.scan_workflow = ""
+
+    # Act: preview, the mode that has to go on where applying refuses.
+    code = run(github)
+
+    # Assert: it succeeded, and the list says that the workflow isn't on main. Success
+    # alone could mean that the 404 was passed over without a word.
+    assert code == 0
+    assert "missing from main" in capsys.readouterr().out
+
+
 def test_a_missing_scan_workflow_stops_before_any_change(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -806,16 +975,11 @@ def test_a_missing_scan_workflow_stops_before_any_change(
     github = FakeGitHub()
     github.scan_workflow = ""
 
-    # Act: preview and then apply. The preview has to keep working here, because it's
-    # how a person finds out what is missing.
-    preview = run(github)
-    listed = capsys.readouterr().out
+    # Act: apply, since only that would require the workflow's results.
     code = run(github, "--apply")
 
-    # Assert: the preview listed the missing workflow and succeeded, and applying was
-    # refused for that reason with nothing written.
-    assert preview == 0
-    assert "missing from main" in listed
+    # Assert: refused for that reason, with nothing written. A later refusal would leave
+    # some settings changed.
     assert code == 1
     assert github.writes == []
     assert "isn't on main" in capsys.readouterr().err
@@ -844,7 +1008,7 @@ def test_a_setting_that_does_not_take_fails_the_run(
     assert code == 1
     output = capsys.readouterr()
     assert "did not take" in output.err
-    assert "rulesets were left unchanged" in output.out
+    assert "rulesets were left unchanged" in output.err
     assert not github.rulesets
 
 
@@ -857,7 +1021,7 @@ def test_a_failed_call_stops_the_run(capsys: pytest.CaptureFixture[str]) -> None
 
     # Arrange: every call is refused with 403, so the very first request fails. 403
     # rather than 404, because 404 can have the normal meaning that a feature is off.
-    def failing(method: str, path: str, body: Any = None) -> Any:
+    def failing(method: str, path: str, body: JsonObject | None = None) -> object:
         """Refuse any call, as GitHub does without the needed permission.
 
         Raises:
@@ -923,17 +1087,36 @@ def test_this_repositorys_own_settings_are_accepted() -> None:
     (repo-template's pull request 9, finding M2). Without this one, a mistake in the
     real files would pass CI and appear only when someone tried to apply them.
     """
-    # Act and assert: the real files, read by the same function that a run uses, raise
-    # no error, and neither is empty. Nothing is expected of the values, because
-    # choosing those is up to the repository.
-    repository, rulesets = settings._load_settings(REPOSITORY_SETTINGS_DIR)
-    assert repository
-    assert rulesets
+    # Arrange: this repository's own settings folder, because the fixed copy can't show
+    # a mistake in the real files.
+    settings_dir = REPOSITORY_SETTINGS_DIR
+
+    # Act: read them with the same function that a run uses, which raises an error for a
+    # mistake.
+    wanted = settings._load_settings(settings_dir)
+
+    # Assert: no error, and neither file is empty. Nothing is expected of the values,
+    # because choosing those is up to the repository.
+    assert wanted.repository
+    assert wanted.rulesets
+
+
+@dataclass(frozen=True)
+class RecordedCall:
+    """One time the script started the GitHub CLI.
+
+    Attributes:
+        command: The program and its arguments.
+        input_text: What it was sent on standard input, or None for nothing.
+    """
+
+    command: list[str]
+    input_text: str | None
 
 
 def fake_gh(
     monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str, stderr: str
-) -> list[dict[str, Any]]:
+) -> list[RecordedCall]:
     """Replace the GitHub CLI with a fixed answer, and record how it's called.
 
     This is one level below ``FakeGitHub``: it lets a test run the real ``gh_api``
@@ -947,27 +1130,29 @@ def fake_gh(
         stderr: What the CLI prints as its error message.
 
     Returns:
-        A list that gets one entry for each call, in order, with its ``command`` and the
-        ``input`` text, which is None when nothing is sent.
+        A list that gets one entry for each call, in order, as the calls are made.
     """
-    calls: list[dict[str, Any]] = []
+    calls: list[RecordedCall] = []
 
-    def fake_run(command: list[str], **options: Any) -> Any:
+    def fake_run(
+        command: list[str], *, input: str | None, **options: object
+    ) -> subprocess.CompletedProcess[str]:
         """Stand in for ``subprocess.run``: record the call and start nothing.
 
-        Only ``input`` is looked at. The other options, such as the timeout, are
-        accepted without being recorded, so no test here covers them.
+        The other options, such as the timeout, are accepted without being recorded, so
+        no test here covers them.
 
         Args:
             command: The program and its arguments.
-            options: The keyword arguments; ``input`` must be one of them.
+            input: The text for standard input; ``subprocess.run`` has it by this name.
+            options: Every other keyword argument.
 
         Returns:
             A finished process with the exit code and output given to ``fake_gh``,
             whatever the command was. A failure isn't raised, just as with
             ``check=False``.
         """
-        calls.append({"command": command, "input": options["input"]})
+        calls.append(RecordedCall(command, input))
         return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
     monkeypatch.setattr(settings.shutil, "which", lambda _: "gh")
@@ -980,8 +1165,9 @@ def test_gh_api_sends_json_and_decodes_the_answer(
 ) -> None:
     """What the script asks for is what the GitHub CLI is told to do.
 
-    Every other test replaces this function, so a wrong method or a body that never
-    arrives would pass all of them and fail only against the real GitHub.
+    Every test that uses ``FakeGitHub`` replaces this function, so a wrong method or a
+    body that never arrives would pass all of them and fail only against the real
+    GitHub.
     """
     # Arrange: a CLI that answers with an object, so that decoding it can be told apart
     # from handing back the text.
@@ -995,9 +1181,10 @@ def test_gh_api_sends_json_and_decodes_the_answer(
     # person signed in to a company's GitHub can't change the wrong one, and the API
     # version is written out so that changing it has to be a decision.
     assert answer == {"id": 7}
-    command = calls[0]["command"]
+    command = calls[0].command
     assert command[1:5] == ["api", "--method", "POST", "repos/owner/name/rulesets"]
-    assert json.loads(calls[0]["input"]) == {"name": "main"}
+    assert calls[0].input_text is not None
+    assert json.loads(calls[0].input_text) == {"name": "main"}
     assert "--hostname" in command
     assert command[command.index("--hostname") + 1] == "github.com"
     assert "X-GitHub-Api-Version: 2026-03-10" in command
@@ -1015,16 +1202,22 @@ def test_gh_api_returns_none_for_an_empty_answer(
     # body.
     fake_gh(monkeypatch, 0, "", "")
 
-    # Act and assert: None, read from the alerts endpoint because that's where the
-    # script depends on it. An error, or an empty string, would be wrong.
-    assert settings.gh_api("GET", "repos/owner/name/vulnerability-alerts") is None
+    # Act: read the alerts endpoint, because that's where the script depends on this.
+    answer = settings.gh_api("GET", "repos/owner/name/vulnerability-alerts")
+
+    # Assert: None, which the script takes as on. An empty string would be refused.
+    assert answer is None
 
 
 # 404 is the one status with a meaning of its own. 403 is its counterpart because a
 # missing permission is an ordinary failure that must not be mistaken for a feature that
 # is off.
 @pytest.mark.parametrize(
-    ("status", "is_not_found"), [("HTTP 404", True), ("HTTP 403", False)]
+    ("status", "is_not_found"),
+    [
+        pytest.param("HTTP 404", True, id="not-found"),
+        pytest.param("HTTP 403", False, id="no-permission"),
+    ],
 )
 def test_gh_api_tells_not_found_from_other_failures(
     monkeypatch: pytest.MonkeyPatch, status: str, is_not_found: bool
@@ -1056,15 +1249,30 @@ def test_gh_api_tells_not_found_from_other_failures(
 @pytest.mark.parametrize(
     ("attribute", "value", "reason"),
     [
-        ("codeql_analysis_ready", False, "No successful CodeQL analysis"),
-        ("first_scan_delay", 1000, "No successful CodeQL analysis"),
-        ("analysis_head", "b" * 40, "No successful CodeQL analysis"),
-        (
+        pytest.param(
+            "codeql_analysis_ready", False, "No successful CodeQL analysis", id="none"
+        ),
+        pytest.param(
+            "first_scan_delay", 1000, "No successful CodeQL analysis", id="too-late"
+        ),
+        pytest.param(
+            "analysis_head",
+            "b" * 40,
+            "No successful CodeQL analysis",
+            id="of-older-commit",
+        ),
+        pytest.param(
             "analysis_key",
             "dynamic/github-code-scanning/codeql:analyze",
             "No successful CodeQL analysis",
+            id="from-default-setup",
         ),
-        ("analysis_error", "extraction failed", "analysis of current main failed"),
+        pytest.param(
+            "analysis_error",
+            "extraction failed",
+            "analysis of current main failed",
+            id="failed",
+        ),
     ],
 )
 def test_no_main_analysis_leaves_rulesets_unwritten(
@@ -1095,7 +1303,13 @@ def test_no_main_analysis_leaves_rulesets_unwritten(
 
 # The same second run, passing and failing. Together they rule out refusing whenever
 # there are two runs, and looking at only one of them.
-@pytest.mark.parametrize(("conclusion", "code"), [("success", 0), ("failure", 1)])
+@pytest.mark.parametrize(
+    ("conclusion", "code"),
+    [
+        pytest.param("success", 0, id="second-run-passed"),
+        pytest.param("failure", 1, id="second-run-failed"),
+    ],
+)
 def test_every_run_of_the_check_on_main_must_pass(
     conclusion: str, code: int, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1131,18 +1345,17 @@ def test_every_run_of_the_check_on_main_must_pass(
         assert "check run 123456: completed/failure" in capsys.readouterr().err
 
 
-def test_unmanaged_ruleset_requires_explicit_acknowledgement(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A ruleset the files don't mention needs a person's decision.
+def add_unmanaged_ruleset(github: FakeGitHub) -> JsonObject:
+    """Give the repository an active ruleset that the settings files don't name.
 
-    GitHub adds the rulesets together, so an old one can block merging in ways that the
-    files don't show. The script must neither remove something it doesn't own nor
-    pretend it isn't there.
+    Its rule is one that the files don't use, so any change to it would be visible.
+
+    Args:
+        github: The stand-in to add it to, as ruleset 1.
+
+    Returns:
+        A separate copy of the ruleset, to compare with what is there afterward.
     """
-    # Arrange: an active ruleset with a name that isn't in the files, and a rule that
-    # the files don't use, so any change to it would be visible.
-    github = FakeGitHub()
     legacy = {
         "name": "Legacy",
         "target": "branch",
@@ -1150,24 +1363,72 @@ def test_unmanaged_ruleset_requires_explicit_acknowledgement(
         "rules": [{"type": "required_signatures"}],
     }
     github.rulesets[1] = copy.deepcopy(legacy)
+    return legacy
 
-    # Act: preview, which has to show it, and then apply without the flag, as someone
-    # who missed that line would do.
-    assert run(github) == 0
+
+def test_a_preview_shows_a_ruleset_the_files_do_not_name(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A person sees an extra ruleset before deciding anything.
+
+    GitHub adds the rulesets together, so an old one can block merging in ways that the
+    files don't show. Leaving it out of the preview would hide that.
+    """
+    # Arrange: a repository with one ruleset whose name isn't in the files.
+    github = FakeGitHub()
+    add_unmanaged_ruleset(github)
+
+    # Act: preview, because that's what a person reads before deciding to apply.
+    code = run(github)
+
+    # Assert: the preview succeeded, since an extra ruleset isn't an error, and it
+    # names the ruleset.
+    assert code == 0
     assert "Legacy" in capsys.readouterr().out
+
+
+def test_an_unmanaged_ruleset_stops_an_apply_without_consent(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A ruleset the files don't mention needs a person's decision.
+
+    The script must neither remove something it doesn't own nor carry on as if it
+    weren't there.
+    """
+    # Arrange: a repository that is ready apart from the extra ruleset, so nothing else
+    # can stop the run.
+    github = FakeGitHub()
+    legacy = add_unmanaged_ruleset(github)
+
+    # Act: apply without the flag, as someone who missed that line of the preview would.
     code = run(github, "--apply")
 
-    # Assert: nothing was written, the old ruleset is as it was, and the output says why
-    # the run stopped.
+    # Assert: nothing was written, the old ruleset is as it was, and the message says
+    # what to do.
     assert code == 1
     assert github.writes == []
     assert github.rulesets[1] == legacy
-    assert "Unmanaged" in capsys.readouterr().out
+    assert "--allow-unmanaged-rulesets" in capsys.readouterr().err
 
-    # Act and assert: with the flag, the same run succeeds, which shows that the ruleset
-    # itself was the only obstacle. The old ruleset is still equal to what it was, so
-    # agreeing to keep it doesn't let the script change it.
-    assert run(github, "--apply", "--allow-unmanaged-rulesets") == 0
+
+def test_an_accepted_unmanaged_ruleset_is_left_as_it_was() -> None:
+    """Agreeing to keep an extra ruleset doesn't let the script change it.
+
+    The flag means that the person has looked at it and wants both. Correcting or
+    removing it would undo a decision that somebody made on purpose.
+    """
+    # Arrange: the same repository as in the test above, which was refused only for its
+    # extra ruleset.
+    github = FakeGitHub()
+    legacy = add_unmanaged_ruleset(github)
+
+    # Act: apply with the flag, which is how a person gives that consent.
+    code = run(github, "--apply", "--allow-unmanaged-rulesets")
+
+    # Assert: the run went ahead and added the four rulesets from the files, and the old
+    # one is still equal to what it was.
+    assert code == 0
+    assert len(github.rulesets) == 5
     assert github.rulesets[1] == legacy
 
 
@@ -1219,9 +1480,12 @@ def test_missing_null_is_not_equal() -> None:
     Looking a field up in the usual forgiving way gives None for both. The script would
     then accept an answer that leaves a setting out as proof that it's right.
     """
-    # Arrange and act: null is the one wanted value for which the two would look alike,
-    # so any other value would miss the mistake.
-    lines = settings.differences({"field": None}, {}, "settings")
+    # Arrange: null is the one wanted value for which the two would look alike, so any
+    # other value would miss the mistake.
+    wanted = {"field": None}
+
+    # Act: compare it with an answer that leaves the field out.
+    lines = settings.differences(wanted, {}, "settings")
 
     # Assert: the exact line, which says that the field is missing. An empty list would
     # mean the two were treated as equal.
@@ -1241,7 +1505,7 @@ def test_private_reporting_404_is_an_error(
     # that can stop the run.
     github = FakeGitHub()
 
-    def api(method: str, path: str, body: Any) -> Any:
+    def api(method: str, path: str, body: JsonObject | None) -> object:
         """Answer 404 for private reporting, and pass every other call on.
 
         Raises:
@@ -1252,6 +1516,7 @@ def test_private_reporting_404_is_an_error(
         if method == "GET" and path.endswith("/private-vulnerability-reporting"):
             message = "HTTP 404"
             raise settings.NotFoundError(message)
+
         return github(method, path, body)
 
     # Act: apply, to show that the problem is met while planning, before the first
@@ -1275,13 +1540,16 @@ def test_disable_updates_before_alerts(tmp_path: Path) -> None:
     github = FakeGitHub()
     assert run(github, "--apply") == 0
     github.writes.clear()
-    configuration = json.loads((SETTINGS_DIR / "repository.json").read_text())
+    configuration = json.loads(
+        (SETTINGS_DIR / "repository.json").read_text(encoding="utf-8")
+    )
     for key in (
         "vulnerability_alerts",
         "automated_security_fixes",
         "private_vulnerability_reporting",
     ):
         configuration[key] = False
+
     (tmp_path / "repository.json").write_text(
         json.dumps(configuration), encoding="utf-8"
     )
@@ -1310,15 +1578,30 @@ def test_disable_updates_before_alerts(tmp_path: Path) -> None:
 # and so would turn the feature on; and default setup on, which would switch off the
 # workflow that main depends on.
 @pytest.mark.parametrize(
-    "changes",
+    ("changes", "message"),
     [
-        {"vulnerability_alerts": False, "automated_security_fixes": True},
-        {"vulnerability_alerts": "false"},
-        {"code_scanning_default_setup": {"state": "configured"}},
+        pytest.param(
+            {"vulnerability_alerts": False, "automated_security_fixes": True},
+            "security updates require Dependabot alerts",
+            id="updates-without-alerts",
+        ),
+        pytest.param(
+            {"vulnerability_alerts": "false"},
+            "expected settings objects and boolean switches",
+            id="false-as-text",
+        ),
+        pytest.param(
+            {"code_scanning_default_setup": {"state": "configured"}},
+            "default setup must be not-configured",
+            id="default-setup-on",
+        ),
     ],
 )
 def test_invalid_switch_settings_refuse_every_write(
-    tmp_path: Path, changes: dict[str, Any]
+    tmp_path: Path,
+    changes: JsonObject,
+    message: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A mistake in the settings is found before anything is changed.
 
@@ -1328,7 +1611,9 @@ def test_invalid_switch_settings_refuse_every_write(
     # Arrange: files that are right apart from this case's one mistake, and a new
     # repository, where there is plenty that could be written.
     github = FakeGitHub()
-    configuration = json.loads((SETTINGS_DIR / "repository.json").read_text())
+    configuration = json.loads(
+        (SETTINGS_DIR / "repository.json").read_text(encoding="utf-8")
+    )
     configuration.update(changes)
     (tmp_path / "repository.json").write_text(
         json.dumps(configuration), encoding="utf-8"
@@ -1340,9 +1625,11 @@ def test_invalid_switch_settings_refuse_every_write(
     # Act: use --apply, since a preview never writes and so would prove nothing.
     code = run(github, "--apply", "--settings-dir", str(tmp_path))
 
-    # Assert: refused with nothing written. This doesn't check which message is shown.
+    # Assert: refused with nothing written, and for this case's own mistake. Without the
+    # message, one check that refused every file would pass all three.
     assert code == 1
     assert github.writes == []
+    assert message in capsys.readouterr().err
 
 
 # Each case leaves the tool out one level deeper: no parameters at all, no list, an
@@ -1351,17 +1638,19 @@ def test_invalid_switch_settings_refuse_every_write(
 @pytest.mark.parametrize(
     "parameters",
     [
-        None,
-        {},
-        {"code_scanning_tools": []},
-        {"code_scanning_tools": [None]},
-        {"code_scanning_tools": [{"alerts_threshold": "errors"}]},
-        {"code_scanning_tools": [{"tool": " "}]},
+        pytest.param(None, id="no-parameters"),
+        pytest.param({}, id="no-list"),
+        pytest.param({"code_scanning_tools": []}, id="empty-list"),
+        pytest.param({"code_scanning_tools": [None]}, id="entry-is-not-an-object"),
+        pytest.param(
+            {"code_scanning_tools": [{"alerts_threshold": "errors"}]}, id="no-name"
+        ),
+        pytest.param({"code_scanning_tools": [{"tool": " "}]}, id="blank-name"),
     ],
 )
 def test_an_incomplete_scan_rule_refuses_every_write(
     tmp_path: Path,
-    parameters: dict[str, Any] | None,
+    parameters: JsonObject | None,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A scan rule that names no tool stops the run at the start.
@@ -1374,7 +1663,11 @@ def test_an_incomplete_scan_rule_refuses_every_write(
     # active, so the rule would really be used.
     github = FakeGitHub()
     rulesets = wanted_rulesets()
-    rule = next(r for r in rulesets[0]["rules"] if r["type"] == "code_scanning")
+    rule = next(
+        candidate
+        for candidate in rulesets[0]["rules"]
+        if candidate["type"] == "code_scanning"
+    )
     rule["parameters"] = parameters
     (tmp_path / "rulesets.json").write_text(json.dumps(rulesets), encoding="utf-8")
     (tmp_path / "repository.json").write_bytes(
@@ -1393,18 +1686,115 @@ def test_an_incomplete_scan_rule_refuses_every_write(
     assert "invalid scan tools in ('main', 'branch')" in capsys.readouterr().err
 
 
+# One mistake for each remaining check of the files: a yes-or-no setting given as text,
+# a feature without its status, a word GitHub doesn't know, a required check that nobody
+# reports, two rulesets with one name, and one rule listed twice.
+@pytest.mark.parametrize(
+    ("name", "good_text", "bad_text", "message"),
+    [
+        pytest.param(
+            "repository.json",
+            '"allow_auto_merge": false',
+            '"allow_auto_merge": "no"',
+            "missing or invalid managed setting",
+            id="yes-or-no-as-text",
+        ),
+        pytest.param(
+            "repository.json",
+            '"secret_scanning": { "status": "enabled" }',
+            '"secret_scanning": {}',
+            "missing or invalid managed setting",
+            id="feature-without-status",
+        ),
+        pytest.param(
+            "rulesets.json",
+            '"enforcement": "active"',
+            '"enforcement": "on"',
+            "invalid ruleset structure",
+            id="unknown-enforcement",
+        ),
+        pytest.param(
+            "rulesets.json",
+            '"context": "all checks"',
+            '"context": "every check"',
+            "only supports the GitHub Actions 'all checks' requirement",
+            id="another-required-check",
+        ),
+        pytest.param(
+            "rulesets.json",
+            '"name": "Archive Tags"',
+            '"name": "Release Tags"',
+            "duplicate ruleset ('Release Tags', 'tag')",
+            id="two-rulesets-with-one-name",
+        ),
+        pytest.param(
+            "rulesets.json",
+            '{ "type": "deletion" }',
+            '{ "type": "deletion" }, { "type": "deletion" }',
+            "duplicate list identifiers",
+            id="rule-listed-twice",
+        ),
+    ],
+)
+def test_a_mistake_in_a_settings_file_refuses_every_write(
+    tmp_path: Path,
+    name: str,
+    good_text: str,
+    bad_text: str,
+    message: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A mistake in either file is named before anything is changed.
+
+    GitHub would refuse some of these only after other settings had been applied. The
+    required check is worse: GitHub accepts any name, and then every merge waits for a
+    check that never comes.
+    """
+    # Arrange: copies of the good files with this case's one mistake. The assert makes
+    # sure the text was found, so the test can't pass on an unchanged file.
+    github = FakeGitHub()
+    for path in SETTINGS_DIR.iterdir():
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+
+    text = (tmp_path / name).read_text(encoding="utf-8")
+    assert good_text in text
+    changed_text = text.replace(good_text, bad_text, 1)
+    (tmp_path / name).write_text(changed_text, encoding="utf-8")
+
+    # Act: use --apply on a new repository, where a late refusal would leave writes
+    # behind.
+    code = run(github, "--apply", "--settings-dir", str(tmp_path))
+
+    # Assert: refused with nothing written, for this case's own reason, so another check
+    # that stopped the run wouldn't count.
+    assert code == 1
+    assert github.writes == []
+    assert message in capsys.readouterr().err
+
+
 # A repeat at each level of the files where it could weaken protection: inside a
 # ruleset, inside a nested group, and at the top. The first value is always the safe one
 # and the second the unsafe one, which is the order that does harm.
 @pytest.mark.parametrize(
     ("name", "first", "second"),
     [
-        ("rulesets.json", '"enforcement": "active"', '"enforcement": "disabled"'),
-        ("repository.json", '"status": "enabled"', '"status": "disabled"'),
-        (
+        pytest.param(
+            "rulesets.json",
+            '"enforcement": "active"',
+            '"enforcement": "disabled"',
+            id="in-a-ruleset",
+        ),
+        pytest.param(
+            "repository.json",
+            '"status": "enabled"',
+            '"status": "disabled"',
+            id="in-a-nested-group",
+        ),
+        pytest.param(
             "repository.json",
             '"private_vulnerability_reporting": true',
             '"private_vulnerability_reporting": false',
+            id="at-the-top",
         ),
     ],
 )
@@ -1428,6 +1818,7 @@ def test_a_setting_given_twice_refuses_every_write(
     github = FakeGitHub()
     for path in SETTINGS_DIR.iterdir():
         (tmp_path / path.name).write_bytes(path.read_bytes())
+
     text = (tmp_path / name).read_text(encoding="utf-8")
     assert first in text
     changed = text.replace(first, f"{first}, {second}", 1)
@@ -1448,7 +1839,13 @@ def test_a_setting_given_twice_refuses_every_write(
 
 # The two ways someone else can change the picture: editing the ruleset that is about to
 # be corrected, or adding one that nobody has been shown.
-@pytest.mark.parametrize("change", ["edited", "added"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param("edited", id="ruleset-edited"),
+        pytest.param("added", id="ruleset-added"),
+    ],
+)
 def test_a_ruleset_changed_during_the_scan_is_not_overwritten(
     change: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1459,18 +1856,19 @@ def test_a_ruleset_changed_during_the_scan_is_not_overwritten(
     which would erase an edit made meanwhile without anyone knowing.
     """
     # Arrange: a finished repository whose main ruleset needs one correction, so there
-    # is something to write, and no analysis yet, so the script has to wait first. The
-    # ruleset is copied before it's changed because the stand-in still holds the
-    # script's own object.
+    # is something to write, and no analysis yet, so the script has to wait first.
     github = FakeGitHub()
     assert run(github, "--apply") == 0
-    main_id = next(i for i, rule in github.rulesets.items() if rule["name"] == "main")
-    github.rulesets[main_id] = copy.deepcopy(github.rulesets[main_id])
+    main_id = next(
+        ruleset_id
+        for ruleset_id, ruleset in github.rulesets.items()
+        if ruleset["name"] == "main"
+    )
     github.rulesets[main_id]["enforcement"] = "evaluate"
     github.first_scan_delay = 2
     github.writes.clear()
 
-    def api(method: str, path: str, body: Any = None) -> Any:
+    def api(method: str, path: str, body: JsonObject | None = None) -> object:
         """Make the other person's change while the script waits for the scan.
 
         The first read of the analyses lowers the delay from 2 to 1, and the second read
@@ -1484,6 +1882,7 @@ def test_a_ruleset_changed_during_the_scan_is_not_overwritten(
                 )
             else:
                 github.rulesets[99] = {"name": "Theirs", "target": "branch"}
+
         return github(method, path, body)
 
     # Act: apply through the function above, which makes the other person's change
@@ -1496,7 +1895,45 @@ def test_a_ruleset_changed_during_the_scan_is_not_overwritten(
     assert not any(path.startswith("rulesets") for _, path in github.writes)
     if change == "edited":
         assert {"type": "required_signatures"} in github.rulesets[main_id]["rules"]
+
     assert "Rulesets changed during apply" in capsys.readouterr().err
+
+
+def test_main_is_not_protected_when_it_moves_during_the_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Main's rules wait if someone pushes to main while the script is working.
+
+    The script has made sure that CI and CodeQL passed on one commit. If main has moved
+    on, nothing is known about the new commit, and requiring checks that fail there
+    would block every merge.
+    """
+    # Arrange: a new repository, where the rulesets for tags are written before main's,
+    # which leaves a moment in between for a push.
+    github = FakeGitHub()
+
+    def moving_api(method: str, path: str, body: JsonObject | None = None) -> object:
+        """Move main to a new commit when the first ruleset has been written.
+
+        CI has passed on the new commit too, so the only thing wrong is that it's not
+        the commit the script looked at.
+        """
+        answer = github(method, path, body)
+        if method == "POST" and path.endswith("/rulesets"):
+            github.head = github.check_head = "b" * 40
+
+        return answer
+
+    # Act: apply, and let the push happen partway.
+    code = settings.main(["--repo", REPO, "--apply"], api=moving_api)
+
+    # Assert: the run stopped for this reason, and main has no rules yet. The rulesets
+    # for tags are there, which shows that the run got as far as the push.
+    assert code == 1
+    names = [ruleset["name"] for ruleset in github.rulesets.values()]
+    assert "Release Tags" in names
+    assert "main" not in names
+    assert "main moved during apply" in capsys.readouterr().err
 
 
 def test_gh_api_invalid_json_stops_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1509,8 +1946,8 @@ def test_gh_api_invalid_json_stops_cleanly(monkeypatch: pytest.MonkeyPatch) -> N
     # that something is wrong.
     fake_gh(monkeypatch, 0, "<html>", "")
 
-    # Act and assert: the script's own kind of error, which main turns into a message. A
-    # plain decoding error is a different kind, so it would fail here.
+    # Act and assert: the script's own kind of error, which main turns into a message.
+    # Python's decoding error is a different kind, so it would fail here.
     with pytest.raises(settings.SettingsError, match="did not return valid JSON"):
         settings.gh_api("GET", "repos/owner/name")
 
@@ -1522,13 +1959,17 @@ def test_readiness_queries_use_the_exact_ref_and_filters() -> None:
     missing filter would pass every other test. On the real GitHub, it could accept a
     result from another branch.
     """
-    # Arrange and act: a full run on a new repository, because it has to ask both
-    # questions: whether main's check passed, and whether main was scanned.
+    # Arrange: a new repository, so the run has rulesets to write, which is what makes
+    # it ask both questions: whether main's check passed, and whether main was scanned.
     github = FakeGitHub()
-    assert run(github, "--apply") == 0
 
-    # Assert: the whole requests, written out by hand and not built from the script's
-    # constants, so that a mistake in a constant shows up here.
+    # Act: apply, because a preview never asks whether main is ready.
+    code = run(github, "--apply")
+
+    # Assert: the run succeeded, so nothing stopped it before a question, and it asked
+    # exactly these. They are the whole requests, written out by hand and not built
+    # from the script's constants, so that a mistake in a constant shows up here.
+    assert code == 0
     assert (
         "commits/"
         + "a" * 40
@@ -1546,9 +1987,19 @@ def test_readiness_queries_use_the_exact_ref_and_filters() -> None:
 @pytest.mark.parametrize(
     ("created_at", "error", "category", "result"),
     [
-        ("2026-01-01T00:00:00Z", "old failure", "python", 0),
-        ("2026-01-03T00:00:00Z", "new failure", "python", 1),
-        ("2026-01-01T00:00:00Z", "failed extraction", "actions", 1),
+        pytest.param(
+            "2026-01-01T00:00:00Z", "old failure", "python", 0, id="replaced-failure"
+        ),
+        pytest.param(
+            "2026-01-03T00:00:00Z", "new failure", "python", 1, id="newest-failure"
+        ),
+        pytest.param(
+            "2026-01-01T00:00:00Z",
+            "failed extraction",
+            "actions",
+            1,
+            id="failure-in-another-language",
+        ),
     ],
 )
 def test_analysis_readiness_checks_the_latest_result_per_category(
@@ -1575,10 +2026,14 @@ def test_analysis_readiness_checks_the_latest_result_per_category(
         }
     ]
 
-    # Act and assert: the rulesets are written only when the failure has been replaced.
+    # Act: apply, because an analysis is only needed when rulesets are about to be
+    # written.
+    code = run(github, "--apply")
+
+    # Assert: the rulesets are written only when the failure has been replaced.
     # The third case is the one that catches a script that looks at the newest result
     # overall, because its failure is the older of the two.
-    assert run(github, "--apply") == result
+    assert code == result
     assert bool(github.rulesets) is (result == 0)
 
 
@@ -1592,7 +2047,7 @@ def test_incomplete_check_run_response_refuses_apply() -> None:
     # on the page itself has failed, so only the count can give it away.
     github = FakeGitHub()
 
-    def partial_api(method: str, path: str, body: Any = None) -> Any:
+    def partial_api(method: str, path: str, body: JsonObject | None = None) -> object:
         """Answer as the stand-in does, but say that one more check run exists.
 
         Only the total in the list of check runs is changed, as if the rest were on a
@@ -1600,10 +2055,86 @@ def test_incomplete_check_run_response_refuses_apply() -> None:
         """
         response = github(method, path, body)
         if method == "GET" and "/check-runs?" in path:
+            assert isinstance(response, dict)
             response["total_count"] += 1
+
         return response
 
-    # Act and assert: refused with nothing written. A script that looks only at the runs
-    # it was given would have gone ahead.
-    assert settings.main(["--repo", REPO, "--apply"], api=partial_api) == 1
+    # Act: apply, since only applying needs main to have passed.
+    code = settings.main(["--repo", REPO, "--apply"], api=partial_api)
+
+    # Assert: refused with nothing written. A script that looks only at the runs it was
+    # given would have gone ahead.
+    assert code == 1
     assert github.writes == []
+
+
+# One case for each kind of answer the script takes apart: an object, a list, an entry
+# in a list, a text, a number, and a yes or no. For the number it's true, because Python
+# counts that as 1, so only an exact check of the type refuses it.
+@pytest.mark.parametrize(
+    ("path_part", "unexpected_answer", "message"),
+    [
+        pytest.param("/commits/main", [], "main: expected an object", id="object"),
+        pytest.param(
+            "/rulesets?", {}, "the list of rulesets: expected a list", id="list"
+        ),
+        pytest.param(
+            "/rulesets?",
+            [None],
+            "the list of rulesets: expected an object",
+            id="list-entry",
+        ),
+        pytest.param("/commits/main", {}, "main: no valid 'sha'", id="text"),
+        pytest.param(
+            "/check-runs?",
+            {"total_count": True, "check_runs": []},
+            "the check runs: no valid 'total_count'",
+            id="number",
+        ),
+        pytest.param(
+            "",
+            {"full_name": REPO, "permissions": {"admin": True}, "fork": "no"},
+            "the repository: no valid 'fork'",
+            id="yes-or-no",
+        ),
+    ],
+)
+def test_an_answer_of_an_unexpected_shape_stops_the_run(
+    path_part: str,
+    unexpected_answer: object,
+    message: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When GitHub's answer isn't what the script expects, it stops and says so.
+
+    GitHub's API can change, and a proxy can answer in its place. Guessing what such an
+    answer means could report a repository as protected when it isn't, and Python's own
+    error wouldn't say which answer was wrong or whether anything had been changed.
+    """
+    # Arrange: a repository that is ready, so that this one answer is all that can stop
+    # the run. An empty part stands for the repository itself, whose path has no more.
+    github = FakeGitHub()
+
+    def api(method: str, path: str, body: JsonObject | None = None) -> object:
+        """Give the unexpected answer to one kind of read, and pass every other call on.
+
+        Which one is decided by ``path_part``, a part of the path that no other request
+        in these runs has before the first write.
+        """
+        is_affected = path_part in path if path_part else path == f"repos/{REPO}"
+        if method == "GET" and is_affected:
+            return unexpected_answer
+
+        return github(method, path, body)
+
+    # Act: apply, because only that reads all of these before its first write.
+    code = settings.main(["--repo", REPO, "--apply"], api=api)
+
+    # Assert: it stopped before writing anything, and the message says which answer was
+    # wrong and in what way. An answer that was accepted would have led to writes.
+    assert code == 1
+    assert github.writes == []
+    error = capsys.readouterr().err
+    assert message in error
+    assert "Nothing was changed" in error
