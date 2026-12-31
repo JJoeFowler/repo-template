@@ -40,10 +40,12 @@ def test_the_script_accepts_the_fork_settings(monkeypatch: pytest.MonkeyPatch) -
 def test_the_rulesets_are_exactly_the_agreed_ones() -> None:
     """Nobody weakens a fork's protection, or blocks its updates, without noticing.
 
-    The script accepts many files that would be wrong here: one that lets administrators
-    bypass the rules, that leaves out a rule, or that renames a ruleset, which would
-    leave the old one in place on every fork that has it. So the whole file is compared,
-    and a change to the policy has to be made here as well, where a reviewer sees it.
+    The script itself refuses a fork's ruleset that lets somebody bypass it, that isn't
+    active, or that has other rules than the agreed ones. It still accepts files that
+    would be wrong here: one that renames a ruleset, which would leave the old one in
+    place on every fork that has it, or one that protects other branches or tags. So the
+    whole file is compared, and a change to the policy has to be made here as well,
+    where a reviewer sees it.
 
     The default branch is protected under whatever name it has, because many projects
     don't call it main. There is no "creation" rule for tags: it would refuse every new
