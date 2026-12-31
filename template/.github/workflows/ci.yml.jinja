@@ -31,10 +31,11 @@
 # checks", reports one result for everything: it passes when every other job passed
 # or was skipped, and fails otherwise. "all checks" is the only status check the
 # main branch's ruleset requires, so jobs can be added here without touching the
-# ruleset; its name must stay stable. The commit message guide's "One required check"
-# section explains the design and the cases where a check can still be left pending.
+# ruleset; its name must stay stable. "One required check" in
+# docs/maintaining/repository.md explains the design and the cases where a check can
+# still be left pending.
 #
-# Supply-chain rules (see the same guide): every action is pinned to a full commit
+# Supply-chain rules (see the same page): every action is pinned to a full commit
 # SHA, with its version in a comment, so a moved tag can't change what runs;
 # Dependabot proposes updates to the pins as ordinary pull requests. The workflow can
 # only read the repository, checkouts leave no credentials behind, and no job has
@@ -189,7 +190,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # The oldest version the project supports, which is the minimum in
         # python/pyproject.toml, and the newest release. Keep both in step with
-        # Part 2 of the commit message guide.
+        # "CI jobs" in docs/maintaining/repository.md.
         python-version: ["3.12", "3.14"]
     runs-on: ${{ matrix.os }}
     defaults:
@@ -303,7 +304,8 @@ jobs:
       matrix:
         include:
           # PowerShell 7 on both systems, and Windows PowerShell 5.1, which a project
-          # that doesn't support it removes here and in Part 2 of the commit guide.
+          # that doesn't support it removes here and in "CI jobs" in
+          # docs/maintaining/repository.md.
           - os: ubuntu-latest
             shell: pwsh
           - os: windows-latest

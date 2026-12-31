@@ -9,6 +9,30 @@ This is the standard for code, documentation, and tests in this repository, and 
 
 The standard is stricter than most projects' because most of the code here is written by AI assistants and reviewed by a person; [Why the standard is higher](#why-the-standard-is-higher) explains how that changes what good code needs. It was developed in [python-text-tools](https://github.com/JJoeFowler/python-text-tools), and some of the lessons below come from there.
 
+## Contents
+
+- [How this standard is organized](#how-this-standard-is-organized)
+- [Before anything else: keep it simple](#before-anything-else-keep-it-simple)
+- [Why the standard is higher](#why-the-standard-is-higher)
+- [The first rule: say more than the name does](#the-first-rule-say-more-than-the-name-does)
+- [Documentation is a specification](#documentation-is-a-specification)
+- [Comments explain why](#comments-explain-why)
+- [Names say what things are](#names-say-what-things-are)
+- [Constants at the right scope](#constants-at-the-right-scope)
+- [Readable code](#readable-code)
+- [Reuse, without erasing differences](#reuse-without-erasing-differences)
+- [Porting and conversion](#porting-and-conversion)
+- [Errors and failures](#errors-and-failures)
+- [Tests](#tests)
+  - [Arrange, Act, Assert](#arrange-act-assert)
+  - [Choosing cases](#choosing-cases)
+  - [Expectations and assertions](#expectations-and-assertions)
+  - [Reliable tests](#reliable-tests)
+  - [Evidence](#evidence)
+- [Tools, warnings, and formatting](#tools-warnings-and-formatting)
+- [What's enforced, and what's reviewed](#whats-enforced-and-whats-reviewed)
+- [This repository](#this-repository)
+
 ## How this standard is organized
 
 This file holds the rules that apply in every language: how to document, name, structure, and test code. Each language then has its own file for what only applies there, such as docstring layout, type checking, formatting, and the test framework:
@@ -21,7 +45,12 @@ This file holds the rules that apply in every language: how to document, name, s
 
 Read this file first, then the file for the language you're working in. A rule lives in one place only: the language files link back here rather than repeating it. Every repository built from the maintainer's template has this file and the guide for each language it uses; a language added later brings its guide with it, so the standard is the same everywhere.
 
-Each language file follows its community's best practice, which isn't always the same as common practice: it's what the language's authoritative guides and careful engineers aim for, not just what most code happens to do. Each one opens with "The baseline", the conventions any contributor will already recognize, and then "Going the extra mile", the rules that go further than most projects ask. Both are required here, but they're different in kind: the baseline is the ecosystem's own convention, while the extra mile is this project's house standard, stricter than most projects need, chosen because most of the code here is written by AI assistants and reviewed by a person. Neither part claims that other projects' choices are wrong. Apply the house standard to what you write or change, in proportion to it: a typo fix doesn't oblige anyone to document every function it passes.{% if 'csharp' in languages %} C# is the one exception: it follows the maintainer's own house rules, which take precedence over general .NET convention.{% endif %}
+Each language file follows its community's best practice, which isn't always the same as common practice: it's what the language's authoritative guides and careful engineers aim for, not just what most code happens to do. Each one has two parts, and both are required here:
+
+- **The baseline** is the language community's own conventions, which any contributor will already recognize.
+- **Going the extra mile** is this project's house standard. It's stricter than most projects need, and was chosen because most of the code here is written by AI assistants and reviewed by a person.
+
+Neither part claims that other projects' choices are wrong. Apply the house standard to what you write or change, in proportion to it: a typo fix doesn't oblige anyone to document every function it passes.{% if 'csharp' in languages %} C# is the one exception: it follows the maintainer's own house rules, which take precedence over general .NET convention.{% endif %}
 
 The last section, [This repository](#this-repository), adds the rules specific to this repository; everything before it applies to any of the maintainer's repositories.
 

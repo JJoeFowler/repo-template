@@ -4,6 +4,22 @@ This file holds the rules that apply only to C#. The rules that apply in every l
 
 **These are the maintainer's house rules.** They start from .NET's best practices, the [.NET coding conventions](https://learn.microsoft.com/dotnet/csharp/fundamentals/coding-style/coding-conventions), the [framework design guidelines](https://learn.microsoft.com/dotnet/standard/design-guidelines/), and the .NET analyzers, and add the maintainer's own judgment where years of C# work have shown that something else works better. Where the two differ, **the rules in this file take precedence over general .NET convention**, and each such difference is marked with its reason. Every rule here is required, and checked in review.
 
+## Contents
+
+- [Tool configuration](#tool-configuration)
+- [Formatting and layout](#formatting-and-layout)
+- [Files and namespaces](#files-and-namespaces)
+- [Naming](#naming)
+- [Modern C# forms](#modern-c-forms)
+- [Properties, not fields](#properties-not-fields)
+- [Member order](#member-order)
+- [XML documentation](#xml-documentation)
+- [Errors](#errors)
+- [Asynchronous code and resources](#asynchronous-code-and-resources)
+- [Logging](#logging)
+- [Tests](#tests)
+- [Projects and packages](#projects-and-packages)
+
 ## Tool configuration
 
 The C# rules are enforced by tool configuration as well as by review: an `.editorconfig` with the C# formatting, naming, and analyzer settings, a ReSharper and Rider team settings file (`eng/CodeStyle/Team.DotSettings`) for member layout and code cleanup, and `stylecop.json` for StyleCop's own options. [C# tooling](csharp-tooling.md) explains which file owns what, how to register the team settings file, and how to run cleanup. The [settings guide](csharp/settings/SettingsGuide.md) documents every setting one by one, with its current template value, and the [diagnostic inventory](csharp/settings/AnalyzerDiagnosticGuide.md) lists every analyzer severity with its reason.

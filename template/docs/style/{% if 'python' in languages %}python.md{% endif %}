@@ -8,6 +8,29 @@ This file holds the rules that apply only to Python. The rules that apply in eve
 
 The file has two parts. [The baseline](#the-baseline) is the conventions any Python contributor will already recognize. [Going the extra mile](#going-the-extra-mile) is the rules that go further than most projects ask. **Both are required here, and both are checked in review**: "extra mile" means beyond what's usual, not optional.
 
+## Contents
+
+- [The baseline](#the-baseline)
+  - [Tools](#tools)
+  - [Formatting](#formatting)
+  - [Naming](#naming)
+  - [Docstrings](#docstrings)
+  - [Tests](#tests)
+- [Going the extra mile](#going-the-extra-mile)
+  - [Types: complete and strict](#types-complete-and-strict)
+  - [Data: say what a value is](#data-say-what-a-value-is)
+  - [Docstrings: the whole contract](#docstrings-the-whole-contract)
+  - [Organizing a module](#organizing-a-module)
+  - [Writing clear Python](#writing-clear-python)
+  - [Errors](#errors)
+  - [Resources and files](#resources-and-files)
+  - [Logging](#logging)
+  - [Command-line tools](#command-line-tools)
+  - [Concurrency](#concurrency)
+  - [Tests](#tests-1)
+  - [Linting](#linting)
+  - [What the checks catch, and what review catches](#what-the-checks-catch-and-what-review-catches)
+
 ## The baseline
 
 ### Tools
@@ -167,5 +190,5 @@ A `# noqa` names the exact rule, as in `# noqa: S101`, and a comment beside it s
 
 ### What the checks catch, and what review catches
 
-- **The checks catch:** formatting, the lint rules above, missing public docstrings and their layout, complete and consistent types, the tests, and the layout of every test's Arrange, Act, and Assert comments.
-- **Review catches the rest:** whether every private and nested function is documented, whether each docstring passes the implementation test, whether names say what values are, and whether each test's comments actually explain it. Ruff's docstring-matching (`DOC`) rules aren't used: they're still in preview, and one of them forbids documenting exceptions that pass through from called code, which this standard asks for.
+- **The checks catch:** formatting, the lint rules above, missing public docstrings and their layout, complete and consistent types, and the tests.
+- **Review catches the rest:** whether every private and nested function is documented, whether each docstring passes the implementation test, whether names say what values are, whether each test's comments actually explain it, and the layout of every test's Arrange, Act, and Assert comments, unless the project has added check-test-comments to its own checks. Ruff's docstring-matching (`DOC`) rules aren't used: they're still in preview, and one of them forbids documenting exceptions that pass through from called code, which this standard asks for.

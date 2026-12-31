@@ -8,6 +8,26 @@ This file holds the rules that apply only to TypeScript. The rules that apply in
 
 The file has two parts. [The baseline](#the-baseline) is the conventions any TypeScript contributor will already recognize. [Going the extra mile](#going-the-extra-mile) is the rules that go further than most projects ask. **Both are required here, and both are checked in review**: "extra mile" means beyond what's usual, not optional.
 
+## Contents
+
+- [The baseline](#the-baseline)
+  - [Tools](#tools)
+  - [Formatting](#formatting)
+  - [Naming](#naming)
+  - [Modules](#modules)
+  - [Doc comments](#doc-comments)
+  - [Tests](#tests)
+- [Going the extra mile](#going-the-extra-mile)
+  - [Types: strict, with no escape hatches](#types-strict-with-no-escape-hatches)
+  - [Data: say what a value is](#data-say-what-a-value-is)
+  - [Doc comments: the whole contract](#doc-comments-the-whole-contract)
+  - [Writing clear TypeScript](#writing-clear-typescript)
+  - [Errors](#errors)
+  - [Asynchronous code](#asynchronous-code)
+  - [Linting](#linting)
+  - [Tests](#tests-1)
+  - [What the checks catch, and what review catches](#what-the-checks-catch-and-what-review-catches)
+
 ## The baseline
 
 ### Tools

@@ -1,0 +1,113 @@
+# Merging
+
+This page is for whoever merges a pull request here: the maintainer, or an AI assistant he has approved to do it. Contributors don't need it. Its steps make sure that what's merged is exactly what was approved and tested.
+
+Placeholders in angle brackets, such as `<number>`, stand for real values; they're never typed literally. A SHA is the ID Git gives a commit, or a tree, which is the complete set of files at one point. The base is the latest commit of `main`, which the pull request merges into, and the head is the pull request's last commit.
+
+## Contents
+
+- [Merging on GitHub](#merging-on-github)
+  - [Step 1: check the pull request](#step-1-check-the-pull-request)
+  - [Step 2: check the result it will produce](#step-2-check-the-result-it-will-produce)
+  - [Step 3: for a squash merge, split the message](#step-3-for-a-squash-merge-split-the-message)
+  - [Step 4: merge](#step-4-merge)
+  - [Step 5: verify](#step-5-verify)
+- [Comparing a stored message exactly](#comparing-a-stored-message-exactly)
+
+## Merging on GitHub
+
+Merges into `main` happen on GitHub, because the ruleset, GitHub's protection of the branch, allows nothing else. Each merge needs the maintainer's [approval](approval.md). [The workflow](branches.md#the-workflow) explains the two methods: a rebase merge, the normal one, and a squash merge.
+
+### Step 1: check the pull request
+
+Check it on GitHub just before merging, not just in your local copy:
+
+```bash
+gh pr view <number> --repo {{ github_owner }}/{{ project_name }} --json state,isDraft,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,mergeStateStatus,statusCheckRollup,commits
+```
+
+It must be open, not a draft, target `main`, have the approved head and base, and pass its required check. If either SHA differs from the approval, stop and ask again. Don't run any other merge in between: `--match-head-commit`, in step 4, protects only the head, and nothing on the command line can lock the base.
+
+### Step 2: check the result it will produce
+
+1. **Fetch `main` and the pull request's head**, and check them against the approved SHAs. The approved base must be an ancestor of the approved head, meaning the head contains all of it, with no merge commits in between. Otherwise stop, and [rebase](branches.md#rebasing-onto-main) before asking for approval again.
+2. **Replay the commits** the way a rebase merge does. In a throwaway worktree (an extra working folder of the same repository) at the approved base, run `git cherry-pick <approved-base-sha>..<approved-head-sha>`. Stop if it reports a conflict.
+3. **Record the resulting tree** with `git rev-parse HEAD^{tree}`. Review it with `git diff <approved-base-sha> HEAD` and `git diff --name-status <approved-base-sha> HEAD`. A squash merge produces the same tree. When the branch already starts at the current `main`, the head's own tree is the result.
+4. **Check that CI tested this tree**, not just the head, and that its runs passed and actually ran: a skipped or neutral result isn't enough. If GitHub's checks haven't tested the current combination, stop and start a fresh run for the rebased branch. Local validation is useful but can't replace the required results on GitHub.
+
+### Step 3: for a squash merge, split the message
+
+`gh pr merge` takes the subject and the body separately, and passing the whole message as the body would repeat the subject. So split the approved message into its subject and a body-only file. The script works on bytes, so nothing converts LF to CRLF, and it rejects a malformed file rather than repairing it after approval.
+
+Run it from the repository's root folder. Every approved message, body file, set of release notes, and review packet stays in the ignored `.local/` folder, never staged.
+
+```python
+from pathlib import Path
+
+approved_message = Path(".local/approved-message.txt").read_bytes()
+approved_message.decode("utf-8")  # fails if the file isn't valid UTF-8
+if (
+    approved_message.startswith(b"\xef\xbb\xbf")
+    or b"\r" in approved_message
+    or not approved_message.endswith(b"\n")
+    or approved_message.endswith(b"\n\n")
+):
+    raise ValueError(
+        "The approved message must be UTF-8 with LF endings and one final newline"
+    )
+subject_bytes, separator, body_bytes = approved_message.partition(b"\n\n")
+if (
+    not separator
+    or not subject_bytes.strip()
+    or b"\n" in subject_bytes
+    or b"\x00" in approved_message
+    or not body_bytes.strip()
+    or body_bytes.startswith(b"\n")
+):
+    raise ValueError("Expected one subject line, one blank line, and a body")
+Path(".local/approved-body.txt").write_bytes(body_bytes)
+print(subject_bytes.decode("utf-8"))
+```
+
+### Step 4: merge
+
+Use only the command for the approved method:
+
+- Rebase merge: `gh pr merge <number> --repo {{ github_owner }}/{{ project_name }} --rebase --match-head-commit <approved-head-sha>`
+- Squash merge: `gh pr merge <number> --repo {{ github_owner }}/{{ project_name }} --squash --subject "<approved subject>" --body-file .local/approved-body.txt --match-head-commit <approved-head-sha>`
+
+### Step 5: verify
+
+Fetch `main`, and find the commits the merge added after the approved base:
+
+```bash
+gh pr view <number> --repo {{ github_owner }}/{{ project_name }} --json state,mergedAt,mergeCommit,baseRefName,headRefName,headRefOid
+git fetch origin main
+git log --format="%H %P" --reverse <approved-base-sha>..origin/main
+git rev-parse "origin/main^{tree}"
+```
+
+The state must be `MERGED`, and the final tree must match the tree that was checked. Then, depending on the method:
+
+- **After a rebase merge**, `main` must have gained exactly the pull request's commits, in the same order, each with one parent, the first one's parent being the approved base. Their SHAs are new, because GitHub replays them, but each one's message and changes must be the approved ones. [Comparing a stored message exactly](#comparing-a-stored-message-exactly) shows how to check the messages.
+- **After a squash merge**, `main` must have gained exactly one commit, whose parent is the approved base.
+
+A mismatch is an incident: report it at once, and stop all further merges, tags, and releases.
+
+## Comparing a stored message exactly
+
+Read the message from the raw commit object, because `git log --format=%B` adds a newline of its own:
+
+```python
+import subprocess
+from pathlib import Path
+
+commit_sha = "<resulting-commit-sha>"
+commit_object = subprocess.check_output(["git", "cat-file", "commit", commit_sha])
+# The commit's headers end at the first blank line; the message follows it.
+stored_message = commit_object.split(b"\n\n", 1)[1]
+if stored_message != Path(".local/approved-message.txt").read_bytes():
+    raise ValueError("The stored commit message differs from the approved text")
+```
+
+After a rebase merge, compare each new commit's message with the branch commit it replays. Report any difference to the maintainer, including any normalization GitHub applied, and never rewrite protected history to fix a message.

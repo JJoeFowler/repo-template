@@ -4,6 +4,21 @@ The [Copier](https://copier.readthedocs.io/) template every one of Joe Fowler's 
 
 Every repository made from it gets all the shared documents and rules, and the project folder, style guide, and CI job of each language it uses, chosen when it's made, so it shows no folder, guide, or job for a language it doesn't use. A few things are shared by all: the Python repository tools, and the editor settings for Python, TypeScript, PowerShell, and the data formats, which tools and data files can use anywhere. C#'s settings, tooling, and settings guide come only with C#. A language added later arrives through `copier update`; languages can't be removed.
 
+## Contents
+
+- [Making a repository](#making-a-repository)
+- [What a repository gets](#what-a-repository-gets)
+  - [The layout, and what CI does with it](#the-layout-and-what-ci-does-with-it)
+  - [Adding a language to the template](#adding-a-language-to-the-template)
+- [After making a repository](#after-making-a-repository)
+- [Updating a repository from the template](#updating-a-repository-from-the-template)
+- [Settings for a fork](#settings-for-a-fork)
+- [Changing the template](#changing-the-template)
+  - [Testing the template](#testing-the-template)
+  - [What only GitHub can show](#what-only-github-can-show)
+- [Adopting the template in an existing repository](#adopting-the-template-in-an-existing-repository)
+- [License](#license)
+
 ## Making a repository
 
 You need [uv](https://docs.astral.sh/uv/), which runs Copier without installing it, and Git. Pick the template release to use, normally the newest tag, then:
@@ -23,7 +38,7 @@ git remote add origin https://github.com/JJoeFowler/<repository-name>.git
 git push --no-follow-tags --set-upstream origin main
 ```
 
-The setup commit is the one commit pushed straight to `main`; the generated commit message guide's "Setting up a new repository" section explains why. Once its `all checks` job passes, apply the GitHub settings as the generated `docs/repository-setup.md` describes, before any other work.
+The setup commit is the one commit pushed straight to `main`; "Setting up a new repository" in the generated `docs/maintaining/repository.md` explains why. Once its `all checks` job passes, apply the GitHub settings as the generated `docs/repository-setup.md` describes, before any other work.
 
 | Question | What it's for | Default |
 |----------|---------------|---------|
@@ -45,8 +60,10 @@ The setup commit is the one commit pushed straight to `main`; the generated comm
 
 | Path | What it holds |
 |------|---------------|
-| `COMMIT_MESSAGE_GUIDE.md` | How changes get in: approval, branches, commit messages, pull requests, merging, repository protection, updating from the template, and releasing. Part 1 is the same everywhere; Part 2 is filled in per repository. |
-| `CONTRIBUTING.md` | The friendly introduction: the repository's layout, how to run the checks, the license rules, and the rules for Markdown. |
+| `COMMIT_MESSAGE_GUIDE.md` | How to write a commit message or a pull request description, with examples and a checklist. |
+| `docs/maintaining/` | How changes get in, one page each: approval and privacy, branches and rebasing, merging, releasing, and the repository itself, with its protection, CI jobs, setup, and template updates. |
+| `docs/images/` | The figures the guides show. |
+| `CONTRIBUTING.md` | The friendly introduction: the steps for a first contribution, the repository's layout, how to run the checks, the license rules, and the rules for Markdown. |
 | `STYLE.md` | The coding standard for every language: documentation, naming, structure, and tests. |
 | `docs/style/` | One guide per language: Python, TypeScript, C# with its tooling page and a settings guide that explains every analyzer and formatting setting, and PowerShell; and `content.md`, the rules for Markdown, including the backslash rule for lines that must stay separate. |
 | `AGENTS.md`, `CLAUDE.md`, `AGENTS_MAINTAINER.md` | Instructions for AI assistants working in the repository, and the extra rules for one working on the maintainer's behalf. |
@@ -75,14 +92,16 @@ More languages are expected, such as Rust and Kotlin. Adding one to the template
 - a job in `ci.yml.jinja`, inside the language's `{% if %}` block, with an output for it in the first job and its name in `all checks`; and the language in `tools/ci/decide_jobs.py`: in `ALL_LANGUAGES`, and in `missing_project_files`, which says what a complete project needs (`Cargo.toml` and `Cargo.lock`, say), with tests;
 - a guide, `docs/style/<language>.md`, its name conditional on the choice, following the others' "baseline" and "extra mile" structure, linked from STYLE.md;
 - an `.editorconfig` section, conditional on the choice, with the language's conventional indentation and width;
-- its commands in CONTRIBUTING.md and AGENTS.md, a checkbox in the pull request template, an option in the bug report form, a scope in the commit guide's Part 2, and its ecosystem noted in `dependabot.yml`, each conditional on the choice; and the language's paths in the template tests' `LANGUAGE_PATHS`.
+- its commands in CONTRIBUTING.md and AGENTS.md, a checkbox in the pull request template, an option in the bug report form, a scope in the commit guide and a line under "CI jobs" in `docs/maintaining/repository.md.jinja`, and its ecosystem noted in `dependabot.yml`, each conditional on the choice; and the language's paths in the template tests' `LANGUAGE_PATHS`.
 
 ## After making a repository
 
 Fill in what's specific to the project, in pull requests after the setup commit:
 
 - **README.md:** the project's own README, in place of the generated outline. For a documentation repository, the index of `content/`.
-- **COMMIT_MESSAGE_GUIDE.md, Part 2:** the commit types and scopes, the supported versions each CI job tests, how version numbers are chosen, and how the project is released and published.
+- **COMMIT_MESSAGE_GUIDE.md, "Commit types and scopes":** the repository's own types and scopes.
+- **docs/maintaining/repository.md, "CI jobs":** the supported versions each CI job tests.
+- **docs/maintaining/releasing.md:** how version numbers are chosen, and how the project is released and published.
 - **STYLE.md, CONTRIBUTING.md, and AGENTS.md:** each has a "This repository" section, or a note marked "This repository", for the project's own rules.
 - **SECURITY.md, "What this project promises":** what the project protects against, so a reporter can tell a vulnerability from an ordinary bug.
 - **The issue forms:** the project's parts in the bug report's dropdown.
@@ -102,7 +121,7 @@ git status --short         # review additions, changes, deletions, and unmerged 
 git diff
 ```
 
-Copier compares the template version recorded in `.copier-answers.yml` with the new one, and merges the difference into the repository's files: the template's changes arrive, and the repository's own edits, such as its filled-in "This repository" sections, are kept where they don't clash. Where both changed the same lines, Copier leaves conflict markers to resolve by hand. Copier can't know about everything a repository did, such as a file it renamed, so review the whole result, deletions included, and run every check. The result is reviewed and merged like any other change; the generated commit message guide's "Updating from the template" section has the details.
+Copier compares the template version recorded in `.copier-answers.yml` with the new one, and merges the difference into the repository's files: the template's changes arrive, and the repository's own edits, such as its filled-in "This repository" sections, are kept where they don't clash. Where both changed the same lines, Copier leaves conflict markers to resolve by hand. Copier can't know about everything a repository did, such as a file it renamed, so review the whole result, deletions included, and run every check. The result is reviewed and merged like any other change; "Updating from the template" in the generated `docs/maintaining/repository.md` has the details.
 
 **Seeds: written once, never updated.** A few files belong to the repository outright once it exists, and are listed under `_skip_if_exists` in [copier.yml](copier.yml): `README.md` and `CHANGELOG.md`, which are the project's own from day one; `LICENSE`, which carries the year the repository was made; `.github/CODEOWNERS` and `.unwrapignore`, which are per-repository decisions; and the language folders' placeholder READMEs, which each project replaces with its own. An update never changes them, so a later template improvement to one of them doesn't arrive; copy it by hand if it's wanted. But Copier skips them only while they exist: **a deleted seed is written again** by the next update, so deleting one is no way to opt out of it. Everything else is shared and updatable: the guides, STYLE.md, CONTRIBUTING.md, the commit message guide, AGENTS.md, the workflow, the settings files, and the tools.
 
@@ -124,7 +143,7 @@ Suggestions and fixes from anyone are welcome: [CONTRIBUTING.md](CONTRIBUTING.md
 - **Release it with a tag**, `vMAJOR.MINOR.PATCH`, on `main`. Repositories update to a tag, never to an arbitrary commit, so every repository's `.copier-answers.yml` names a release whose contents are known. A change that needs repositories to do something by hand, such as a renamed file or a new question, raises the minor version while the template is `0.x`.
 - **Keep the fill-in notes stable.** A repository replaces each "This repository" note with its own text, so rewording a note makes every such repository's next update stop on a conflict there. Change a note only when its guidance really changes.
 - **Keep the pinned actions current.** Dependabot proposes updates for the actions in this repository's own workflow, `.github/workflows/template.yml`, but can't see the workflows in `template/.github/workflows/`; update the same actions' pins there in the same pull request, and check for a newer CodeQL action, which only `codeql.yml` uses, so new repositories start current. Each repository's own Dependabot also proposes these updates; when it has taken the same version, `copier update` sees an identical change and merges it without a conflict. Dependabot can't see four other things, which are updated by hand: the python-text-tools commit, which appears in both workflows and in the generated CONTRIBUTING.md's command; the PowerShell module versions in `tools/ci/Test-PowerShellProject.ps1`; the Copier version in the commands; and `template/tools/uv.lock`, whose project file is a `.jinja` template Dependabot doesn't recognize. `.github/dependabot.yml` says how to update that lockfile.
-- **Only the kind and the languages decide which files exist**: the kind adds `content/`, and each language its own files. Every other question may change what a file says, not whether it exists, so a repository never loses a shared file because of an answer. A new question added in a later release needs a default, so `copier update --defaults` can answer it for every existing repository.
+- **Only the kind and the languages decide which files exist**: the kind adds `content/` to a documentation repository and the release figure to a code one, and each language its own files. Every other question may change what a file says, not whether it exists, so a repository never loses a shared file because of an answer. A new question added in a later release needs a default, so `copier update --defaults` can answer it for every existing repository.
 
 Files that need the answers end in `.jinja`, and Copier renders them with [Jinja](https://jinja.palletsprojects.com/); every other file is copied as it is. A language's own files and folders have names such as `{% if 'csharp' in languages %}csharp.md{% endif %}`, which render to nothing, and so aren't created, when the language isn't chosen. `ci.yml.jinja` is rendered too, to hold only the chosen languages' jobs; GitHub Actions' own `${{ }}` expressions sit inside `{% raw %}` blocks there, so Jinja leaves them alone.
 

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 540" width="640" height="540" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" fill="#1f2937" text-anchor="middle">
+  <title id="title">How a change gets in</title>
+  <desc id="desc">Five steps, from top to bottom, from a change in your own copy to the main branch.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <!-- A light background of its own, so the figure reads well in dark mode too. -->
+  <rect x="1" y="1" width="638" height="538" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <rect x="20" y="20" width="600" height="76" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+  <text x="320" y="52" font-size="22" font-weight="600">1. You make a change</text>
+  <text x="320" y="80" font-size="19" fill="#4b5563">on a branch in your own copy</text>
+  <line x1="320" y1="96" x2="320" y2="124" stroke="#64748b" stroke-width="2" marker-end="url(#tip)"/>
+
+  <rect x="20" y="126" width="600" height="76" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+  <text x="320" y="158" font-size="22" font-weight="600">2. You open a pull request</text>
+  <text x="320" y="186" font-size="19" fill="#4b5563">asking for your change to be taken in</text>
+  <line x1="320" y1="202" x2="320" y2="230" stroke="#64748b" stroke-width="2" marker-end="url(#tip)"/>
+
+  <rect x="20" y="232" width="600" height="76" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <text x="320" y="264" font-size="22" font-weight="600">3. The checks run</text>
+  <text x="320" y="292" font-size="19" fill="#4b5563">automatically, on GitHub</text>
+  <line x1="320" y1="308" x2="320" y2="336" stroke="#64748b" stroke-width="2" marker-end="url(#tip)"/>
+
+  <rect x="20" y="338" width="600" height="76" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <text x="320" y="370" font-size="22" font-weight="600">4. The maintainer reviews it</text>
+  <text x="320" y="398" font-size="19" fill="#4b5563">and may ask you a question</text>
+  <line x1="320" y1="414" x2="320" y2="442" stroke="#64748b" stroke-width="2" marker-end="url(#tip)"/>
+
+  <rect x="20" y="444" width="600" height="76" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+  <text x="320" y="476" font-size="22" font-weight="600">5. Your change is merged</text>
+  <text x="320" y="504" font-size="19" fill="#4b5563">and is now part of main</text>
+</svg>

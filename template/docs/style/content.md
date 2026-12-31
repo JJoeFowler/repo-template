@@ -1,8 +1,22 @@
 # Content style
 
-This file holds the rules for Markdown, starting with the writing in `content/`, the folder for the material a repository exists to hold: writing, notes, reference documents, and session notes. Its first two rules apply to every Markdown file in every repository, and CI enforces them on every tracked Markdown file except the few listed in `.unwrapignore`. [How content is organized](#how-content-is-organized) applies to `content/`, and [Markdown everywhere](#markdown-everywhere) to every Markdown file, including READMEs, the guides in `docs/`, and pull request descriptions. The rules about writing that apply everywhere, such as saying more than a name does and never claiming something that didn't happen, are in [STYLE.md](../../STYLE.md), and aren't repeated here.
+This file holds the rules for Markdown, the plain-text format this repository's documents are written in. Two rules matter most: **write each paragraph as one line, and end lines that must stay separate with a backslash.** CI, the automatic checks, enforces both on every tracked Markdown file except the few listed in `.unwrapignore`.
+
+[How content is organized](#how-content-is-organized) applies only to `content/`, the folder a documentation repository has for the material it exists to hold: writing, notes, reference documents, and session notes. Everything else applies to every Markdown file, including READMEs, the guides in `docs/`, and pull request descriptions. The rules about writing that apply everywhere, such as saying more than a name does and never claiming something that didn't happen, are in [STYLE.md](../../STYLE.md), and aren't repeated here.
 
 **Where these rules come from.** Markdown here means [GitHub Flavored Markdown](https://github.github.com/gfm/), which is [CommonMark](https://commonmark.org/) plus tables, task lists, and a few other extensions, because GitHub is where these files are read. The rules follow those specifications, GitHub's own documentation on [basic writing and formatting syntax](https://docs.github.com/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax), and the conventions of [markdownlint](https://github.com/DavidAnson/markdownlint), the most widely used Markdown linter. The one deliberate departure from common practice is the first rule: paragraphs are never hard-wrapped.
+
+## Contents
+
+- [Paragraphs are one line](#paragraphs-are-one-line)
+- [Lines that must stay separate end with a backslash](#lines-that-must-stay-separate-end-with-a-backslash)
+- [How content is organized](#how-content-is-organized)
+- [Markdown everywhere](#markdown-everywhere)
+  - [The baseline](#the-baseline)
+  - [A contents list in every long guide](#a-contents-list-in-every-long-guide)
+  - [Links that keep working](#links-that-keep-working)
+  - [Pull request descriptions and release notes](#pull-request-descriptions-and-release-notes)
+- [What the checks catch, and what review catches](#what-the-checks-catch-and-what-review-catches)
 
 ## Paragraphs are one line
 
@@ -10,9 +24,9 @@ This file holds the rules for Markdown, starting with the writing in `content/`,
 
 The reason is how writing is reviewed. Changes to prose, above all in `content/`, are read with word-level diffs, such as `git diff --word-diff` or `git diff --color-words`, which show exactly which words changed within a paragraph. They work on wrapped text too, but they're far clearer when each paragraph is one line: in hard-wrapped text, a one-word edit rewraps the rest of the paragraph, and the diff shows every following line as changed. An unwrapped paragraph also displays at full width in every editor and on GitHub.
 
-**CI checks every tracked Markdown file**, meaning every file Git tracks whose name ends in `.md`, in any letter case, wherever it is, using [unwrap-markdown](https://github.com/JJoeFowler/python-text-tools/tree/main/unwrap-markdown) from python-text-tools, which joins the lines of each paragraph and leaves code blocks, tables, lists, and every other structure alone. Its `--check` mode changes nothing and fails if any file has lines to join; `--write` fixes them. [CONTRIBUTING.md](../../CONTRIBUTING.md#running-the-checks) has the exact commands.
+**CI checks every tracked Markdown file**, using [unwrap-markdown](https://github.com/JJoeFowler/python-text-tools/tree/main/unwrap-markdown) from python-text-tools, which joins the lines of each paragraph and leaves code blocks, tables, lists, and every other structure alone. Its `--check` mode changes nothing and fails if any file has lines to join; `--write` fixes them. [CONTRIBUTING.md](../../CONTRIBUTING.md#running-the-checks) has the exact commands.
 
-**What the check covers, in one place.** Every tracked Markdown file is checked, meaning every regular file Git tracks whose name ends in `.md`, in any letter case. Files listed in `.unwrapignore` are exempt from the unwrap and trailing-space checks, never from the link check; code blocks are exempt from the trailing-space check too. The link check covers the relative links and anchors its Markdown parser recognizes, and says which it can't. Symbolic links and submodules are reported, never read.
+**What the check covers.** Every regular file Git tracks whose name ends in `.md`, in any letter case, wherever it is. Files listed in `.unwrapignore` are exempt from the unwrap and trailing-space checks, never from the link check; code blocks are exempt from the trailing-space check too. The link check covers the relative links and anchors its Markdown parser recognizes, and says which it can't. Symbolic links and submodules are reported, never read.
 
 The exemption list is **`.unwrapignore`**, at the repository root. It's for files whose lines must never be joined, such as text copied verbatim from elsewhere, a generated file, or a test fixture whose exact bytes matter, never for a file that's simply inconvenient to fix. It uses `.gitignore`'s format, one pattern per line, and every pattern needs a comment above it saying why its files are exempt; CI refuses a pattern without one, and a pattern that no longer matches any file. The file's own header has an example.
 
@@ -61,12 +75,12 @@ The backslash is the right choice when the text itself is line by line, such as 
 
 ## How content is organized
 
-The main readers of `content/` include AI assistants being caught up on the work, so it's organized to be found and trusted:
+This section is for documentation repositories; a code repository has no `content/` folder. The main readers of `content/` include AI assistants being caught up on the work, so it's organized to be found and trusted:
 
 - **[README.md](../../README.md) is the index.** It lists every file in `content/` with a short description of what it's about, grouped by folder, so a reader can decide what to open without opening everything. Every commit that adds, removes, renames, or changes what a file is about updates the index in the same commit.
 - **Dated files are named so alphabetical order is chronological order**: `YYYY-MM-DD--HH-MM-SS--subject-with-dashes.md`, with the date and time when the item was written, in the repository's stated time zone, a double dash between the date, the time, and the subject, and the subject in lowercase with dashes for spaces and no punctuation. Other files use short lowercase names with dashes.
 - **Session notes come first.** A working session's decisions are written down in `content/session-notes/`, as a dated file, at the end of the session. Summaries and reference documents are then updated from the note, in the same commit, and cite it. Nothing in a summary should rest on a conversation that isn't recorded here. A note records decisions and their reasons in its own words, not a transcript: nothing private, personal, or not meant to be public goes into the repository.
-- **Decided and suggested are kept apart.** Notes label each item with who it came from: the maintainer's label for his own ideas and decisions, and the assistant's name, such as `CLAUDE` or `GPT`, for a suggestion that hasn't been adopted. A suggestion never becomes a decision by being repeated. [CONTRIBUTING.md](../../CONTRIBUTING.md#content) gives the repository's time zone and labels.
+- **Decided and suggested are kept apart.** Notes label each item with who it came from: the maintainer's label for his own ideas and decisions, and the assistant's name, such as `CLAUDE` or `GPT`, for a suggestion that hasn't been adopted. A suggestion never becomes a decision by being repeated. In a documentation repository, the [Content section of CONTRIBUTING.md](../../CONTRIBUTING.md#content) gives the maintainer's label, and the time zone for dated file names.
 - **The latest adopted decision wins.** When two files disagree about something the maintainer decided, the later adoption wins unless it says otherwise, and the summaries say which source they follow. A suggestion doesn't override a decision just by being newer: it stays a suggestion until it's adopted. A contradiction someone finds is pointed out, not quietly resolved.
 - **Write dates in full**, as in "December 17, 2026" in prose or `2026-12-17` in names and tables, never "yesterday" or "last week", because the file will be read long after it was written.
 
@@ -82,7 +96,21 @@ These rules apply to every Markdown file, in `content/` or not, alongside the on
 - **Emphasis** uses `**bold**` and `*italics*`. Bold is for the one phrase a skimming reader must not miss, not for decoration.
 - **Tables** are for information that really has columns. Keep each cell short; a cell that needs a paragraph belongs in a list or a section instead.
 - **Images** have alt text that says what the image shows, for readers who can't see it.
+- **Figures** are SVG files in `docs/images/`, never Mermaid. GitHub shows Mermaid in a viewer with empty space around it, where the figure slides about on a phone, and long labels were cut off.
+  - Give each a light background of its own, so it reads well in dark mode.
+  - Draw it from top to bottom, or narrow enough that its text is still readable on a phone.
+  - Leave room beside each text, because fonts differ between computers.
+  - Say everything the figure shows in the text around it too.
 - **Files end with a single newline**, use UTF-8 and LF line endings, and have no trailing whitespace.
+
+### A contents list in every long guide
+
+**A guide longer than about three screens, or roughly 1,200 words, has a "Contents" section near the top**, with a link to each section. A reader sees at a glance what the page covers and can jump to the one part they need.
+
+- **Where it goes:** after the introduction, and before the first section. If the page opens with a short path that most readers need and nothing more, as [CONTRIBUTING.md](../../CONTRIBUTING.md) does, it goes right after that.
+- **What it lists:** every `##` section after it, in order, each under its own heading's words. Add a section's `###` parts, indented under it, where the section is long or its name alone doesn't say enough.
+- **Keep it current:** a commit that adds, removes, renames, or moves a section updates the list. CI's link check catches a link to a heading that's gone, but not a section missing from the list.
+- **What doesn't need one:** a changelog, a form or template that's filled in, `AGENTS.md` and other files assistants load whole, and a set of reference pages with an index page of its own.
 
 ### Links that keep working
 
@@ -98,4 +126,4 @@ Pull request descriptions, issue text, and release notes are Markdown too, so ev
 ## What the checks catch, and what review catches
 
 - **The checks catch**, in every tracked Markdown file: hard-wrapped paragraphs, including a stack of lines that should have ended in backslashes, which unwrap-markdown reports as lines to join; lines ending in spaces or tabs outside code blocks; and the relative links and anchors described above that don't resolve. The first two skip the files in `.unwrapignore`.
-- **Review catches:** everything else in this file, including a backslash left at the end of a paragraph, Markdown that renders wrongly in a way none of the checks looks for, a stack that should have been a list or a table, a file missing from the index, a suggestion recorded as a decision, headings that skip a level, and link text that doesn't say where it goes. A passing check means the Markdown passed these specific checks, not that it renders correctly or is well written.
+- **Review catches:** everything else in this file, including a backslash left at the end of a paragraph, Markdown that renders wrongly in a way none of the checks looks for, a stack that should have been a list or a table, a file missing from the index, a long guide with no contents list or one with a section missing, a suggestion recorded as a decision, headings that skip a level, and link text that doesn't say where it goes. A passing check means the Markdown passed these specific checks, not that it renders correctly or is well written.
