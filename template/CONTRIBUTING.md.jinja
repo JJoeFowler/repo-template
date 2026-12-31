@@ -1,64 +1,99 @@
 # Contributing to {{ project_name }}
 
-Thanks for your interest in {{ project_name }}! Bug reports, questions, ideas, and pull requests are all welcome. This page starts with the quick path for a small fix. Everything after that is detail you only need for a bigger change.
+Thanks for your interest in {{ project_name }}! Bug reports, questions, ideas, and pull requests are all welcome. The steps below are all you need for a small fix. Everything after them is detail for bigger changes, listed under [Contents](#contents).
 
-## Making a small fix
+## Your first contribution
 
-A typo, a broken link, a wrong command in the documentation, or a small bug with an obvious fix needs no issue and no approval first:
+![Five steps, from top to bottom. You make a branch in your own copy; you open a pull request; the automatic checks run; the maintainer reviews it; the change is merged into main.](docs/images/how-a-change-gets-in.svg)
 
-1. **Edit the file.** For a fix to documentation, the pencil icon on the file's page on GitHub is enough: GitHub makes the fork and the branch for you. For code, fork the repository and work on a branch, as [Your first pull request](#your-first-pull-request) shows.
-2. **Open a pull request**, and fill in the short template that appears. A sentence or two on what changed and why is plenty.
-3. **Let CI check it.** CI checks every pull request; a fork may need the maintainer to approve its first workflow run. Run the checks yourself first if you can. If you can't install the tools, say so in the pull request, and the maintainer will help with anything that fails. If you made the change in the browser and `main` has moved since, ask the maintainer to update the branch for you; don't use the "Update branch" button, which by default adds a merge commit. The checks must pass before the change is merged, but you don't have to get them there alone.
-
-What a small fix needs, and what it doesn't:
-
-- **Tests** are needed when the change alters behavior, as a bug fix does. A change to prose alone needs none.
-- **Markdown** is written with each paragraph on one line, never wrapped, which CI checks.
-- **The commit message** can be a clear one-line subject, such as `docs: fix a typo in the install steps`. The maintainer may squash a small contribution when merging and write the full message, keeping you as the author. If an AI assistant made a real contribution to the change, name it in the pull request, and the maintainer keeps the credit in that message.
-- **Don't add new warnings.** If a check reports a problem that was already there and has nothing to do with your change, mention it in the pull request instead of fixing it there.
-
-For a fix to prose, you can stop here. For a small code fix, read the README in the language's folder and its guide in [docs/style/](docs/style/), add a test that shows the fix, and run [the checks](#running-the-checks) for that language if you can; the maintainer can help if you can't. Either way, you can skip the full [commit message guide](COMMIT_MESSAGE_GUIDE.md) and the detailed pull request template. Those are for larger changes, such as a new feature, a design change, or anything that touches CI or security, and for commit messages and pull requests an AI assistant writes: [AGENTS.md](AGENTS.md) asks assistants for the full format. If an assistant helped with a change you're writing up yourself, the short template is fine; say which assistant in the pull request.
+A typo, a broken link, a wrong command in the documentation, or a small bug with an obvious fix needs no issue and no approval first. For anything larger, [open an issue](https://github.com/{{ github_owner }}/{{ project_name }}/issues) before you start.
 {% if license == 'content-reserved' %}
 One exception: the writing in `content/` is the maintainer's own, all rights reserved, so changes to it aren't accepted as pull requests. If you spot a typo or a mistake there, please open an issue instead. Everything outside `content/` works as this page describes.
 {% endif %}
-Two things apply to every contribution, however small:
+**For a fix to documentation**, you can do everything in the browser:
 
-- **Everything here is public.** Never paste anything personal, including the text of a private conversation, into an issue, a file, or a commit.
-- **Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).**
+1. Open the file on GitHub and click the pencil icon. GitHub makes a fork, which is your own copy of the repository, and a branch, which keeps your change apart from everyone else's.
+2. Make the change, keeping each paragraph on one line.
+3. Give it a clear one-line message, such as `docs: fix a typo in the install steps`, and propose the change.
 
-## Larger changes: what matters most
+**For a small fix to code**, work on your own computer:
 
-{% if repo_kind == "documentation" -%}
-- **Every change has its evidence in the repository.** A decision is first written down where it was made, usually in a session note, and only then reflected in the summaries that rely on it (see [Content](#content)).
-{% else -%}
-- **Each kind of code lives in its own folder**, and a change in behavior comes with tests (see [Repository layout](#repository-layout)).
-{% endif -%}
-- **Commit messages explain why, not just what.** The format is in the [commit message guide](COMMIT_MESSAGE_GUIDE.md).
-- **Discuss it first.** Open an issue before starting a larger change, so you don't spend time on something that might not fit.
-
-## Asking questions and reporting problems
-
-Use [GitHub Issues](https://github.com/{{ github_owner }}/{{ project_name }}/issues); [SUPPORT.md](SUPPORT.md) says which form fits which kind of question. Please report security problems privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
-
-## Your first pull request
-
-1. **Fork the repository and make a branch.** Replace `YOUR-GITHUB-ACCOUNT` with your GitHub account name:
+1. Fork the repository on GitHub, then get your copy and start a branch. Replace `YOUR-GITHUB-ACCOUNT` with your GitHub account name:
 
    ```bash
    git clone https://github.com/YOUR-GITHUB-ACCOUNT/{{ project_name }}.git
    cd {{ project_name }}
    git remote add upstream https://github.com/{{ github_owner }}/{{ project_name }}.git
    git fetch upstream
-   git switch -c {% if repo_kind == "documentation" %}docs/fix-broken-links{% else %}fix/short-description{% endif %} upstream/main
+   git switch -c fix/short-description upstream/main
    ```
 
-   Name the branch with the kind of change, a slash, and a short description, as in `{% if repo_kind == "documentation" %}docs/fix-broken-links{% else %}fix/short-description{% endif %}`, and start it from the latest `upstream/main`.
-2. **Make your change{% if repo_kind == "code" %}, with tests for any change in behavior{% endif %}.** Put each file in the folder it belongs in (see [Repository layout](#repository-layout)).
-3. **Run the checks** for every part your change affects (see [Running the checks](#running-the-checks)). If you can't run one, say which in the pull request; CI runs them all.
-4. **Write your commit messages.** For a substantial change, follow the [commit message guide](COMMIT_MESSAGE_GUIDE.md): such pull requests are normally rebase-merged, so each of your commits lands on `main` as it is, and each one needs a full message explaining why the change was made and how it works. For a small fix, a clear subject line is enough, and the maintainer may squash it and write the full message.
-5. **Push the branch to your fork and open a pull request** into `main`. Fetch the latest `upstream/main` first. If `main` hasn't moved since you started the branch, there's nothing to rebase: push it with `git push --no-follow-tags -u origin HEAD`. If it has moved, follow the [rebase procedure](COMMIT_MESSAGE_GUIDE.md#rebasing-onto-main): use the main repository as the base remote (`upstream` in a fork) and your fork as the head remote, save a local copy before each rebase, and use the explicit lease for an already published branch. Never merge `main` into your branch. If `main` moves later, repeat that procedure. Open the pull request filling in the pull request template. The default template is short and fits most changes; a substantial change, such as a new feature or a design change, uses the detailed one in `.github/PULL_REQUEST_TEMPLATE/detailed.md`. To get it, add `template=detailed.md` to the address of the page you open the pull request on, after a `?`, or after an `&` if the address already has a `?`; or copy the file's contents into the description.
+2. Make the fix, with a test that shows it, and run [the checks](#running-the-checks) if you can.
+3. Set the name and email address your commits will show. Everyone can see both, and [Privacy](#privacy) says how to keep your address private.
+4. Commit the fix with a clear one-line message, and push it with `git push --no-follow-tags -u origin HEAD`.
 
-The maintainer reviews every pull request. `main` is protected, so nothing is committed to it directly, and a release is a version tag on `main`. The details of merging and releasing are in the [commit message guide](COMMIT_MESSAGE_GUIDE.md#branches-and-pull-requests).
+**Then, for either one:**
+
+1. Open a pull request, which asks for your change to be taken in, and fill in the short template that appears. A sentence or two on what changed and why is plenty. If an AI assistant helped, say which.
+2. Wait for the automatic checks, called CI. The maintainer may need to approve their first run for you. If something fails and you're not sure why, say so in the pull request, and he'll help.
+3. The maintainer reviews the change and merges it, which puts it into `main`, the finished version. You stay its author.
+
+Two things apply to every contribution, however small:
+
+- **Everything here is public.** Never paste anything personal, including the text of a private conversation, into an issue, a file, or a commit.
+- **Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).**
+
+## Contents
+
+- [Making a small fix](#making-a-small-fix)
+- [Making a larger change](#making-a-larger-change)
+- [Asking questions and reporting problems](#asking-questions-and-reporting-problems)
+- [Repository layout](#repository-layout)
+  - [Adding a language](#adding-a-language)
+{% if languages %}  - [A language's first project](#a-languages-first-project)
+  - [What a project may read](#what-a-project-may-read)
+{% endif %}- [Running the checks](#running-the-checks)
+- [Working through a change](#working-through-a-change)
+- [Code style](#code-style)
+- [Content](#content)
+- [This repository](#this-repository)
+- [Licenses](#licenses)
+- [Documentation, Markdown, and line endings](#documentation-markdown-and-line-endings)
+- [Privacy](#privacy)
+- [Working with AI assistants](#working-with-ai-assistants)
+- [Updates from the template](#updates-from-the-template)
+
+## Making a small fix
+
+What a small fix needs, and what it doesn't:
+
+- **Tests** are needed when the change alters behavior, as a bug fix does. A change to prose alone needs none.
+- **Markdown** is written with each paragraph on one line, never wrapped, which CI checks.
+- **The commit message** can be a clear one-line subject. The maintainer may squash a small contribution when merging, joining its commits into one, and write the full message, keeping you as the author. If an AI assistant made a real contribution to the change, name it in the pull request, and the maintainer keeps the credit in that message.
+- **The checks** must pass before the change is merged, but you don't have to get them there alone. Run them yourself first if you can. If you can't install the tools, say so in the pull request, and the maintainer will help with anything that fails.
+- **Don't add new warnings.** If a check reports a problem that was already there and has nothing to do with your change, mention it in the pull request instead of fixing it there.
+- **If `main` has moved** since you made the change in the browser, ask the maintainer to update the branch for you. Don't use the "Update branch" button, which by default adds a merge commit. If you made it on your own computer, [Rebasing onto `main`](docs/maintaining/branches.md#rebasing-onto-main) shows how, or ask him to do it.
+
+For a small code fix, read the README in the language's folder and its guide in [docs/style/](docs/style/) first.
+
+**You can skip the full [commit message guide](COMMIT_MESSAGE_GUIDE.md) and the detailed pull request template.** Those are for larger changes, such as a new feature, a design change, or anything that touches CI or security, and for commit messages and pull requests an AI assistant writes: [AGENTS.md](AGENTS.md) asks assistants for the full format. If an assistant helped with a change you're writing up yourself, the short template is fine; say which assistant in the pull request.
+
+## Making a larger change
+
+1. **Discuss it first.** Open an issue before starting, so you don't spend time on something that might not fit.
+2. **Fork the repository and make a branch**, with the commands under [Your first contribution](#your-first-contribution). Name the branch with the kind of change, a slash, and a short description, as in `{% if repo_kind == "documentation" %}docs/fix-broken-links{% else %}fix/short-description{% endif %}`, and start it from the latest `upstream/main`.
+3. **Make your change{% if repo_kind == "code" %}, with tests for any change in behavior{% endif %}.** Put each file in the folder it belongs in (see [Repository layout](#repository-layout)).{% if repo_kind == "documentation" %} Every change has its evidence in the repository: a decision is first written down where it was made, usually in a session note, and only then reflected in the summaries that rely on it (see [Content](#content)).{% else %} Each kind of code lives in its own folder.{% endif %}
+4. **Run the checks** for every part your change affects (see [Running the checks](#running-the-checks)). If you can't run one, say which in the pull request; CI runs them all.
+5. **Write a full message for each commit**, following the [commit message guide](COMMIT_MESSAGE_GUIDE.md). A substantial pull request is normally rebase-merged, which means each of your commits lands on `main` as it is.
+6. **Bring the branch up to date** if `main` has moved since you started, now or later, as [Rebasing onto `main`](docs/maintaining/branches.md#rebasing-onto-main) shows. In its commands, the base remote is `upstream`, the main repository, and the head remote is `origin`, your fork. Never merge `main` into your branch.
+7. **Push the branch to your fork and open a pull request** into `main`. A branch you haven't published, with nothing to rebase, is pushed with `git push --no-follow-tags -u origin HEAD`.
+8. **Fill in the pull request template.** The default is short and fits most changes; a substantial change, such as a new feature or a design change, uses the detailed one in `.github/PULL_REQUEST_TEMPLATE/detailed.md`. To get it, add `template=detailed.md` to the address of the page you open the pull request on, after a `?`, or after an `&` if the address already has a `?`; or copy the file's contents into the description.
+
+The maintainer reviews every pull request. `main` is protected, so nothing is committed to it directly, and a release is a version tag on `main`. The guides on [branches](docs/maintaining/branches.md), [merging](docs/maintaining/merging.md), and [releasing](docs/maintaining/releasing.md) have the details.
+
+## Asking questions and reporting problems
+
+Use [GitHub Issues](https://github.com/{{ github_owner }}/{{ project_name }}/issues); [SUPPORT.md](SUPPORT.md) says which form fits which kind of question. Please report security problems privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
 ## Repository layout
 
@@ -67,7 +102,7 @@ Every repository made from the maintainer's template has the same top-level fold
 | Folder | What goes in it |
 |--------|-----------------|
 {% if repo_kind == "documentation" %}| `content/` | The material the repository exists to hold: writing, notes, reference documents, and session notes. In this repository, that's most of what's here. |
-{% endif %}| `docs/` | The repository's own documentation, such as how-to guides, and the style guides every repository shares, in `docs/style/`. |
+{% endif %}| `docs/` | The repository's own documentation, such as how-to guides. The style guides every repository shares are in `docs/style/`, and the guides to branches, merging, and releases in `docs/maintaining/`. |
 {% if 'python' in languages %}| `python/` | The Python project, with its `pyproject.toml` and `uv.lock`. |
 {% endif %}{% if 'typescript' in languages %}| `typescript/` | The TypeScript project, with its `package.json` and `package-lock.json`. |
 {% endif %}{% if 'csharp' in languages %}| `csharp/` | The C# solution, with its `global.json`, which pins the .NET SDK. |
@@ -103,7 +138,9 @@ uvx copier@9.19.1 update --defaults --vcs-ref <current-tag> --data-file .local/n
 
 The languages are `python`, `typescript`, `csharp`, and `powershell`. The update adds the new language's folder, guide, and CI job, and records the answer in `.copier-answers.yml`, so later updates keep it; check that file's `languages` before committing. Adding a language needs the maintainer's approval, like any change to the repository's structure.{% endif %}
 
-**Languages can only be added, never removed, and the kind and the license never change.** CI enforces this: it compares the answers in `.copier-answers.yml` with the ones on `main`, and fails if a language is gone, if the kind or the license changed, or if a language's whole project was deleted. An update with a language left out of the answer would otherwise delete its CI job while its code stayed, untested. If a repository really must drop a language, change its kind, or change its license, that's a migration to plan with the maintainer, never an ordinary update, and changing a license never takes back rights already granted.
+**Languages can only be added, never removed, and the kind and the license never change.** CI enforces this: it compares the answers in `.copier-answers.yml` with the ones on `main`, and fails if a language is gone, if the kind or the license changed, or if a language's whole project was deleted. An update with a language left out of the answer would otherwise delete its CI job while its code stayed, untested.
+
+If a repository really must drop a language, change its kind, or change its license, that's a migration to plan with the maintainer, never an ordinary update, and changing a license never takes back rights already granted.
 {% if languages %}
 ### A language's first project
 
@@ -121,9 +158,19 @@ CI runs a language's checks when a change touches that language's folder, or any
 {% endif %}
 ## Running the checks
 
-Every pull request runs the checks in `.github/workflows/ci.yml` and reports one combined result, `all checks`. GitHub's CodeQL security scan runs beside them, from `.github/workflows/codeql.yml`. The Markdown and tools checks run on every change; a language's checks run once its project is in place, when a change could affect it. These are the same commands CI runs, to run yourself before opening a pull request if you can. They need [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python and the tools for you, and Git; each language adds its own tools. If you can't run a check, say which in the pull request.
+Every pull request runs the checks in `.github/workflows/ci.yml` and reports one combined result, `all checks`. GitHub's CodeQL security scan runs beside them, from `.github/workflows/codeql.yml`. The Markdown and tools checks run on every change; a language's checks run once its project is in place, when a change could affect it.
 
-**Markdown**, on every change. One script checks every tracked Markdown file, meaning every file Git tracks whose name ends in `.md`: that its paragraphs are unwrapped, with python-text-tools' [unwrap-markdown](https://github.com/JJoeFowler/python-text-tools/tree/main/unwrap-markdown); that no line outside a code block ends in spaces; and that its relative links and anchors resolve. Files listed in `.unwrapignore` are exempt from the first two, never from the links. Get unwrap-markdown once, at the commit CI uses, then run the script from the repository root; the same commands work in Bash and PowerShell:
+These are the same commands CI runs, to run yourself before opening a pull request if you can. They need [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python and the tools for you, and Git; each language adds its own tools. If you can't run a check, say which in the pull request.
+
+### Markdown
+
+This runs on every change. One script checks every tracked Markdown file, meaning every file Git tracks whose name ends in `.md`, for three things:
+
+- its paragraphs are unwrapped, which python-text-tools' [unwrap-markdown](https://github.com/JJoeFowler/python-text-tools/tree/main/unwrap-markdown) checks;
+- no line outside a code block ends in spaces;
+- its relative links and anchors resolve.
+
+Files listed in `.unwrapignore` are exempt from the first two, never from the links. Get unwrap-markdown once, at the commit CI uses, then run the script from the repository root; the same commands work in Bash and PowerShell:
 
 ```bash
 git clone https://github.com/JJoeFowler/python-text-tools.git ../python-text-tools
@@ -133,7 +180,9 @@ uv run --locked --no-dev --project tools python tools/markdown/check_markdown.py
 
 Only tracked files are checked, so `git add` a new file before checking it. To fix lines unwrap-markdown reports, run it with `--write` on the files it names, review the result, and commit it. To check only the links and trailing spaces, without unwrap-markdown, pass `--skip-unwrap` in place of `--unwrap-markdown` and its path. [Documentation, Markdown, and line endings](#documentation-markdown-and-line-endings) explains the check, and what to do when lines must stay separate.
 
-**The repository's tools**, in `tools/`, on every change. Starting from the repository root:
+### The repository's tools
+
+These are in `tools/`, and their checks run on every change. Starting from the repository root:
 
 ```bash
 cd tools
@@ -148,7 +197,9 @@ cd ..
 {% if 'csharp' in languages %}
 The last command checks that the C# settings guide still describes the configuration; [Keeping the settings guide in step](#keeping-the-settings-guide-in-step) says what to do when it doesn't.
 {% endif %}{% if languages %}
-**Each language**, once its project is in place:
+### Each language
+
+These run once the language's project is in place:
 {% if 'python' in languages or 'typescript' in languages or 'csharp' in languages %}
 ```bash
 {% if 'python' in languages %}# Python, in python/, with uv
@@ -181,7 +232,9 @@ dotnet test Example.slnx --no-build --configuration Release
 pwsh -NoProfile -File ./tools/ci/Test-PowerShellProject.ps1 -InstallModules
 ```
 {% endif %}
-{% endif %}All checks must pass before a pull request is merged; a required check is never excused as "not applicable". In a substantial pull request, say which revision you tested, on which operating system, and with which language versions. If a command says a lockfile is out of date, stop rather than regenerating it: changing a lockfile changes the dependencies, which needs the maintainer's approval like any other change.
+{% endif %}### What a passing run means
+
+All checks must pass before a pull request is merged; a required check is never excused as "not applicable". In a substantial pull request, say which revision you tested, on which operating system, and with which language versions. If a command says a lockfile is out of date, stop rather than regenerating it: changing a lockfile changes the dependencies, which needs the maintainer's approval like any other change.
 
 Until a project and its tests are in place, its checks can't run. Report each as not yet available, with the reason, never as passed.
 
@@ -197,7 +250,14 @@ These habits save the most time, and they're what the pull request templates' ch
 
 ## Code style
 
-The code is written mostly by AI assistants and reviewed by a person, so it's held to a higher standard of documentation than most projects: every docstring is a specification, comments explain why, names say exactly what a value is, and tests are named for what they check, follow Arrange-Act-Assert with every step explained, and check independently worked-out results. [STYLE.md](STYLE.md) is the full standard for every language, and explains the reasons. The rules for each language this repository uses are in [docs/style/](docs/style/): {% for language in languages %}[{{ {'python': 'Python', 'typescript': 'TypeScript', 'csharp': 'C#', 'powershell': 'PowerShell'}[language] }}](docs/style/{{ language }}.md), {% endfor %}with [Content](docs/style/content.md) for the writing in `content/` and the Markdown rules every file follows. Please read STYLE.md and the file for your language before writing code here.
+The code is written mostly by AI assistants and reviewed by a person, so it's held to a higher standard of documentation than most projects:
+
+- every docstring, the description written with a piece of code, is a specification;
+- comments explain why;
+- names say exactly what a value is;
+- tests are named for what they check, follow Arrange-Act-Assert (set up, do one thing, check the result) with every step explained, and check independently worked-out results.
+
+[STYLE.md](STYLE.md) is the full standard for every language, and explains the reasons. The rules for each language this repository uses are in [docs/style/](docs/style/){% if languages %}: {% endif %}{% for language in languages %}[{{ {'python': 'Python', 'typescript': 'TypeScript', 'csharp': 'C#', 'powershell': 'PowerShell'}[language] }}](docs/style/{{ language }}.md), {% endfor %}{{ ', ' if not languages }}with [Content](docs/style/content.md) for the writing in `content/` and the Markdown rules every file follows. Please read STYLE.md and the file for your language before writing code here.
 
 {% if 'csharp' in languages %}### Keeping the settings guide in step
 
@@ -242,12 +302,14 @@ Prefer a well-established, actively maintained library to writing your own versi
 
 ## Documentation, Markdown, and line endings
 
-- Write each ordinary Markdown paragraph as a **single unwrapped line**, including paragraphs inside list items, and keep the structure of lists, code blocks, and tables. Don't hard-wrap Markdown at a fixed width.
-- **If lines must stay separate, end each one except the last with a backslash (`\`).** Lines with no blank line between them are one paragraph in Markdown, so a stack of lines such as `**Term:** phrase` already displays as one run-on line, and unwrap-markdown joins it in the source too. Never use two trailing spaces for a line break: they're invisible, and the `.editorconfig` trims them. [Content style](docs/style/content.md#lines-that-must-stay-separate-end-with-a-backslash) has examples, and the other forms, such as a list, that fit some content better.
-- **CI enforces this for every tracked Markdown file**, by running unwrap-markdown with `--check` and failing any line outside a code block that ends in spaces (see [Running the checks](#running-the-checks)); [Content style](docs/style/content.md#paragraphs-are-one-line) says exactly what's covered. Prose, above all in `content/`, is reviewed with word-level diffs, such as `git diff --word-diff` or `--color-words`, which are far less noisy when each paragraph is one line.
-- **A file whose lines must never be joined**, such as text copied verbatim from elsewhere, a generated file, or a test fixture whose exact bytes matter, is listed in `.unwrapignore`, the list of Markdown files exempt from the unwrap check, in `.gitignore`'s format, with a comment above each pattern saying why. CI refuses a pattern without a reason, and one that matches nothing. Adding to the list needs the maintainer's approval like any other change.
-- Commit message bodies are the exception: they're plain text wrapped at about 80 columns.
-- Text files are UTF-8 with LF line endings, in the repository and in every checkout, on every operating system: `.gitattributes` sets that, so diffs show only real changes. Windows batch files are the one exception, with CRLF. Never reformat test fixtures or data files whose exact bytes matter; `.gitattributes` and `.editorconfig` both leave files under a `tests/fixtures/` folder exactly as they are.
+[Content style](docs/style/content.md) has the full rules for Markdown. The ones that catch most people:
+
+- **Write each paragraph as a single unwrapped line**, including paragraphs inside list items, and keep the structure of lists, code blocks, and tables. Don't hard-wrap Markdown at a fixed width. Prose is reviewed with diffs that show changed words, such as `git diff --word-diff`, which are far less noisy that way.
+- **If lines must stay separate, end each one except the last with a backslash (`\`)**, or make them a list. Lines with no blank line between them are one paragraph in Markdown, so a stack of lines such as `**Term:** phrase` displays as one run-on line. Never use two trailing spaces for a line break: they're invisible, and the `.editorconfig` trims them. [Content style](docs/style/content.md#lines-that-must-stay-separate-end-with-a-backslash) has examples.
+- **CI enforces this for every tracked Markdown file**, with unwrap-markdown and a check for trailing spaces (see [Running the checks](#running-the-checks)).
+- **A file whose lines must never be joined** is listed in `.unwrapignore`, with a comment above each pattern saying why. CI refuses a pattern without a reason, and one that matches nothing. Adding to the list needs the maintainer's approval like any other change; [Content style](docs/style/content.md#paragraphs-are-one-line) says which files belong there.
+- **Commit message bodies are the exception**: they're plain text, wrapped at about 80 columns.
+- **Text files are UTF-8 with LF line endings**, in the repository and in every checkout, on every operating system: `.gitattributes` sets that, so diffs show only real changes. Windows batch files are the one exception, with CRLF. Never reformat test fixtures or data files whose exact bytes matter; `.gitattributes` and `.editorconfig` both leave files under a `tests/fixtures/` folder exactly as they are.
 
 ## Privacy
 
@@ -257,14 +319,14 @@ This is a public repository, and everything pushed to it stays visible, includin
 - Don't include credentials, personal email addresses, private paths, employer or customer data, or private conversation transcripts. Use made-up examples.
 - Keep scratch files, private inputs, and notes in `.local/`, which Git ignores, or outside the repository, and never force-add them. Check `git status --short` and `git diff --cached` before every commit.
 
-The [commit message guide](COMMIT_MESSAGE_GUIDE.md#privacy-before-pushing) has the full checks the maintainer runs before pushing.
+[Privacy before pushing](docs/maintaining/approval.md#privacy-before-pushing) has the full checks the maintainer runs.
 
 ## Working with AI assistants
 
 AI assistants are welcome, and follow the same rules as everyone else. Every commit made with one ends with a `Co-Authored-By` trailer naming it, as the [commit message guide](COMMIT_MESSAGE_GUIDE.md#the-ai-trailer) shows. [AGENTS.md](AGENTS.md) is written for them.
 
-An assistant working in your own fork for you can commit, push, and open pull requests without asking the maintainer. An assistant working directly in this repository on the maintainer's behalf needs his explicit approval for each commit, push, pull request, merge, tag, and release, as [Approval comes first](COMMIT_MESSAGE_GUIDE.md#approval-comes-first) describes, and follows [AGENTS_MAINTAINER.md](AGENTS_MAINTAINER.md).
+An assistant working in your own fork for you can commit, push, and open pull requests without asking the maintainer. An assistant working directly in this repository on the maintainer's behalf needs his explicit approval for each commit, push, pull request, merge, tag, and release, as [Approval and privacy](docs/maintaining/approval.md) describes, and follows [AGENTS_MAINTAINER.md](AGENTS_MAINTAINER.md).
 
 ## Updates from the template
 
-This repository was made from the maintainer's repository template with [Copier](https://copier.readthedocs.io/), and `.copier-answers.yml` records which template version it's at. The shared files, such as this one, the style guides, and the commit message guide, are kept up to date by the maintainer with `copier update`, in an ordinary pull request (see [Updating from the template](COMMIT_MESSAGE_GUIDE.md#updating-from-the-template)). Never edit `.copier-answers.yml` by hand. A change that would help every repository belongs in the template; open an issue there rather than changing a shared file here.
+This repository was made from the maintainer's repository template with [Copier](https://copier.readthedocs.io/), and `.copier-answers.yml` records which template version it's at. The shared files, such as this one, the commit message guide, and the guides in `docs/`, are kept up to date by the maintainer with `copier update`, in an ordinary pull request (see [Updating from the template](docs/maintaining/repository.md#updating-from-the-template)). Never edit `.copier-answers.yml` by hand. A change that would help every repository belongs in the template; open an issue there rather than changing a shared file here.

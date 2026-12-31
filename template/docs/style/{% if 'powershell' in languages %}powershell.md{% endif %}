@@ -8,6 +8,25 @@ This file holds the rules that apply only to PowerShell. The rules that apply in
 
 The file has two parts. [The baseline](#the-baseline) is the conventions any PowerShell contributor will already recognize. [Going the extra mile](#going-the-extra-mile) is the rules that go further than most projects ask. **Both are required here, and both are checked in review**: "extra mile" means beyond what's usual, not optional.
 
+## Contents
+
+- [The baseline](#the-baseline)
+  - [Tools](#tools)
+  - [Formatting](#formatting)
+  - [Naming](#naming)
+  - [Help](#help)
+  - [Tests](#tests)
+- [Going the extra mile](#going-the-extra-mile)
+  - [Strict and stopping](#strict-and-stopping)
+  - [Advanced functions](#advanced-functions)
+  - [Help: the whole contract](#help-the-whole-contract)
+  - [Output](#output)
+  - [Compatibility and files](#compatibility-and-files)
+  - [Security](#security)
+  - [Tests](#tests-1)
+  - [Linting](#linting)
+  - [What the checks catch, and what review catches](#what-the-checks-catch-and-what-review-catches)
+
 ## The baseline
 
 ### Tools

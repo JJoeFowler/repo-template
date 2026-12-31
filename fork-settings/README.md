@@ -4,6 +4,15 @@ These are the settings for a fork: a copy of somebody else's repository. They're
 
 They stay in this repository and aren't copied into the ones made from it.
 
+## Contents
+
+- [What's on, and what's left off](#whats-on-and-whats-left-off)
+- [Taking in the original project's updates](#taking-in-the-original-projects-updates)
+- [Before applying them](#before-applying-them)
+- [Applying them](#applying-them)
+- [Checking the result](#checking-the-result)
+- [Changing them](#changing-them)
+
 ## What's on, and what's left off
 
 "Own repository" means one made from this template, with the settings in [template/.github/settings/](../template/.github/settings/).

@@ -73,6 +73,10 @@ LANGUAGE_CHOICES: Final = [
     pytest.param(list(ALL_LANGUAGES), id="all-languages"),
 ]
 
+# A guide with more words than this, about three screens, needs a contents list, as
+# docs/style/content.md says.
+LONG_GUIDE_WORDS: Final = 1200
+
 # Git refuses to commit without a name and an address, and the tests read no settings.
 GIT_IDENTITY: Final = [
     "-c",
@@ -332,6 +336,73 @@ def test_copy_of_each_kind_passes_its_own_markdown_checks(
     assert ", 0 exempt." in markdown_check.stdout
 
 
+# Both kinds, and none or all of the languages, because the kind and the languages
+# decide which sections a guide has, and its contents list has to follow.
+@pytest.mark.parametrize(
+    "languages",
+    [
+        pytest.param([], id="no-languages"),
+        pytest.param(list(ALL_LANGUAGES), id="all-languages"),
+    ],
+)
+@pytest.mark.parametrize("repo_kind", ["code", "documentation"])
+def test_long_guides_list_all_their_sections(
+    template_copy: Path, tmp_path: Path, repo_kind: str, languages: list[str]
+) -> None:
+    """Every long guide has a contents list near its top that names each section.
+
+    docs/style/content.md asks for this. The Markdown check already fails on an entry
+    whose heading is gone, but it can't see a long guide with no list, or a section
+    that was added and never listed, which a reader of the list would never find.
+    """
+    # Arrange: a new repository, and its guides: the documents a person reads, at the
+    # root and in docs/. The exceptions are the ones content.md names: changelogs,
+    # files that assistants load whole, and the C# settings pages, which have an index
+    # page of their own.
+    repository = generate(
+        template_copy,
+        tmp_path / repo_kind,
+        {
+            "project_name": f"sample-{repo_kind}",
+            "repo_kind": repo_kind,
+            "languages": languages,
+        },
+    )
+    exempt_names = {"CHANGELOG.md", "AGENTS.md", "AGENTS_MAINTAINER.md", "CLAUDE.md"}
+    guides = [
+        path
+        for path in (*repository.glob("*.md"), *repository.glob("docs/**/*.md"))
+        if path.name not in exempt_names and path.parent.name != "settings"
+    ]
+
+    # Act: compare each guide's sections with its list. Code blocks are left out first,
+    # because a line in one can look like a heading.
+    problems = []
+    guides_with_a_list = set()
+    for guide in guides:
+        guide_text = guide.read_text(encoding="utf-8")
+        prose = re.sub(r"^ *```.*?^ *```$", "", guide_text, flags=re.M | re.S)
+        sections = re.findall(r"^## (.+)$", prose, re.M)
+        if "Contents" not in sections:
+            if len(guide_text.split()) > LONG_GUIDE_WORDS:
+                problems.append(f"{guide.name}: long, with no contents list")
+            continue
+
+        guides_with_a_list.add(guide.name)
+        position = sections.index("Contents")
+        contents = prose.split("\n## Contents\n")[1].split("\n## ")[0]
+        listed_sections = re.findall(r"^- .*?\[(.+)\]\(#", contents, re.M)
+        if position > 1:
+            problems.append(f"{guide.name}: the contents list isn't near the top")
+        if listed_sections != sections[position + 1 :]:
+            problems.append(f"{guide.name}: lists {listed_sections}")
+
+    # Assert: no problems. The guide everyone reads first is among those compared, so
+    # the search can't have passed by finding nothing.
+    assert problems == []
+    assert "COMMIT_MESSAGE_GUIDE.md" in guides_with_a_list
+
+
 # Both kinds, because each renders different documents.
 @pytest.mark.parametrize("repo_kind", ["code", "documentation"])
 def test_copy_passes_unwrap_markdown_check(
@@ -419,7 +490,7 @@ def test_update_brings_shared_changes_and_keeps_local_edits(
     release_template(template_copy, "v0.2.0")
 
     # Act: update the repository to the new release with its recorded answers, as
-    # the commit message guide's "Updating from the template" describes.
+    # "Updating from the template" in docs/maintaining/repository.md describes.
     run_update(repository, defaults=True, vcs_ref="v0.2.0", overwrite=True, quiet=True)
 
     # Assert: STYLE.md has both the template's new paragraph and the local rule, the
@@ -443,9 +514,9 @@ def test_update_marks_a_conflict_instead_of_choosing_a_side(
 ) -> None:
     """When both sides change the same lines, the update leaves conflict markers.
 
-    A silent choice would either lose the repository's text or the template's; the
-    commit message guide tells the maintainer to resolve these by hand, so they must
-    be visible.
+    A silent choice would either lose the repository's text or the template's;
+    docs/maintaining/repository.md tells the maintainer to resolve these by hand, so
+    they must be visible.
     """
     # Arrange: a repository that replaces STYLE.md's fill-in note with its own rule,
     # and a template release that rewords the same note.
@@ -477,7 +548,7 @@ def test_update_marks_a_conflict_instead_of_choosing_a_side(
     run_update(repository, defaults=True, vcs_ref="v0.2.0", overwrite=True, quiet=True)
 
     # Assert: STYLE.md holds both versions between Copier's markers, in the order
-    # the commit message guide describes, and Git lists it as unmerged.
+    # docs/maintaining/repository.md describes, and Git lists it as unmerged.
     updated_style = style_path.read_text(encoding="utf-8")
     assert "<<<<<<< before updating\n- A local rule.\n=======\n" in updated_style
     assert "reworded" in updated_style
@@ -958,7 +1029,8 @@ def test_update_restores_a_deleted_seed_but_not_a_deleted_shared_file(
 
     A deleted shared file stays deleted, but a deleted seed, a file listed in
     _skip_if_exists such as the changelog, is written again, because Copier only
-    skips it while it exists. The README and commit guide promise exactly this.
+    skips it while it exists. The README and docs/maintaining/repository.md promise
+    exactly this.
     """
     # Arrange: a repository that deleted SUPPORT.md (shared) and CHANGELOG.md (a
     # seed), and a template release that changes both.
@@ -1639,6 +1711,34 @@ def test_update_answers_a_question_added_in_a_later_release_with_its_default(
     assert "Ask in issues." in (repository / "SUPPORT_CHANNEL.md").read_text(
         encoding="utf-8"
     )
+
+
+def test_changelog_made_before_the_guide_was_split_keeps_its_link(
+    template_copy: Path, tmp_path: Path
+) -> None:
+    """A changelog written by an older release still links to a place that exists.
+
+    The changelog is written once and never updated, and v0.1.0 made it link to the
+    commit message guide's section on version numbers, which has since moved to a page
+    of its own. Without an anchor left in the guide, updating would break that link
+    and turn the repository's own Markdown check red.
+    """
+    # Arrange: a new repository whose changelog has the link that v0.1.0 wrote.
+    repository = generate(
+        template_copy, tmp_path / "code", {"project_name": "sample-code"}
+    )
+    changelog = repository / "CHANGELOG.md"
+    changelog.write_text(
+        "# Changelog\n\nThe version numbers follow [the commit guide]"
+        "(COMMIT_MESSAGE_GUIDE.md#choosing-the-version-number).\n",
+        encoding="utf-8",
+    )
+
+    # Act: run the repository's own Markdown check, which follows links and anchors.
+    markdown_check = run_markdown_check(repository, "--skip-unwrap")
+
+    # Assert: it passes, so the anchor is still there.
+    assert markdown_check.returncode == 0, markdown_check.stdout
 
 
 def test_template_root_documents_have_working_links(

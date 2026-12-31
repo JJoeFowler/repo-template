@@ -10,6 +10,17 @@ The three things that matter most:
 
 These follow .NET and JetBrains best practice, with the maintainer's house rules from [csharp.md](csharp.md) taking precedence where they differ.
 
+## Contents
+
+- [Who owns what](#who-owns-what)
+- [Analyzers](#analyzers)
+- [ReSharper options to set](#resharper-options-to-set)
+- [Member order](#member-order)
+- [Code cleanup](#code-cleanup)
+- [Line length](#line-length)
+- [Numeric literals](#numeric-literals)
+- [Keeping the settings guide in step](#keeping-the-settings-guide-in-step)
+
 ## Who owns what
 
 | File | Owns | Doesn't own |
