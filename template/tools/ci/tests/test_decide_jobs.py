@@ -972,6 +972,33 @@ def test_command_line_cannot_run_without_the_base_commit(
     assert exit_status == 2
 
 
+def test_command_line_shows_earlier_problems_when_the_base_cannot_be_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A base that can't be used doesn't hide the problems found before it.
+
+    The checks of the answers and ``LICENSE`` need no base. If the run showed only the
+    base, the person would repair that and then meet the other problem on the next run.
+    """
+    # Arrange: a repository whose LICENSE is missing, a problem that is found before the
+    # script looks at the base.
+    commit_files(tmp_path, {**PYTHON_REPOSITORY, "LICENSE": "x\n"}, "setup")
+    commit_files(tmp_path, {"LICENSE": None}, "remove the license")
+
+    # Act: run as for a pull request against a commit that doesn't exist.
+    exit_status, outputs = run_command_line(
+        tmp_path, monkeypatch, ["python"], "pull_request", "1" * 40
+    )
+
+    # Assert: both problems are shown as errors. The status is still 2 and there is no
+    # decision, because the comparison with the base was never made.
+    output = capsys.readouterr().out
+    assert f"::error::The base commit {'1' * 40} isn't available" in output
+    assert "::error::LICENSE is missing" in output
+    assert exit_status == 2
+    assert outputs == []
+
+
 def test_command_line_accepts_a_repository_adopting_the_template(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

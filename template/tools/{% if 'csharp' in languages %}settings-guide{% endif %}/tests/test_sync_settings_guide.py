@@ -42,6 +42,17 @@ BRACE_ENTRY: Final = """### 1. Method declaration
 - **Current template value:** placeholder
 """
 
+# The inspection guide as the tool needs it: an inventory line, and a table whose one
+# row says something no configuration gives.
+INSPECTION_GUIDE: Final = """# Inspections
+
+**Inventory:** placeholder
+
+| Category | Inspection | ID | Property | Default | State | Recommendation |
+| --- | --- | --- | --- | --- | --- | --- |
+| Syntax Style | Braces | `Braces` | `resharper_braces` | Hint | placeholder | Keep. |
+"""
+
 
 def write_repository(repository_root: Path, editorconfig_text: str) -> Path:
     """Create a minimal repository holding an ``.editorconfig`` and one setting catalog.
@@ -231,3 +242,118 @@ def test_regenerating_cannot_run_when_a_guide_file_cannot_be_written(
     # Assert: status 2, and the system's own reason, which a person needs to fix it.
     assert exit_status == 2
     assert "the guide is read-only" in capsys.readouterr().err
+
+
+def write_inspection_guide(repository_root: Path, guide_text: str) -> Path:
+    """Add the inspection guide to a repository from ``write_repository``.
+
+    Args:
+        repository_root: The repository, whose guide folder already exists.
+        guide_text: The guide's Markdown.
+
+    Returns:
+        The path of the inspection guide.
+
+    """
+    guide_path = (
+        repository_root
+        / "docs/style/csharp/settings/ReSharper-Style-Inspection-Severities.md"
+    )
+    guide_path.write_text(guide_text, encoding="utf-8")
+    return guide_path
+
+
+# A row without its last column, one that ends after two, and one with a column too
+# many. The first two differ because only the second lacks the columns the tool reads.
+@pytest.mark.parametrize(
+    ("bad_row", "column_count"),
+    [
+        pytest.param(
+            "| Syntax Style | Bad | `Bad` | `resharper_bad` | Hint | state |",
+            6,
+            id="last-column-missing",
+        ),
+        pytest.param("| Syntax Style | Bad |", 2, id="most-columns-missing"),
+        pytest.param(
+            "| Syntax Style | Bad | x | `Bad` | `resharper_bad` | Hint | state | - |",
+            8,
+            id="one-column-too-many",
+        ),
+    ],
+)
+def test_check_mode_cannot_run_when_an_inspection_row_has_the_wrong_columns(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    bad_row: str,
+    column_count: int,
+) -> None:
+    """A row with too few or too many columns gives status 2 and names the row.
+
+    The tool finds a value by its column's position, so it would read or write the wrong
+    one. Status 1 would tell people to regenerate the guide, which can't repair a row.
+    """
+    # Arrange: a guide whose table has a good row, on line 7, and this case's bad one
+    # below it.
+    write_repository(tmp_path, "[*.cs]\nindent_size = 4\n")
+    write_inspection_guide(tmp_path, INSPECTION_GUIDE + bad_row + "\n")
+
+    # Act: run the check, the mode in which status 1 means "out of date".
+    exit_status = sync_settings_guide.main(["--root", str(tmp_path), "--check"])
+
+    # Assert: status 2, and a message with the file, the line, the start of the row, and
+    # both numbers, which is what a person needs to find and repair it.
+    assert exit_status == 2
+    error_output = capsys.readouterr().err
+    assert "ReSharper-Style-Inspection-Severities.md, line 8" in error_output
+    assert f"'Syntax Style | Bad' has {column_count} column(s), not 7" in error_output
+
+
+def test_an_inspection_in_a_new_category_is_updated_and_counted(tmp_path: Path) -> None:
+    """A row is handled like any other, whatever its category.
+
+    The tool once knew two categories by name and passed over every other row, so its
+    state could be wrong while the check said that the guide was up to date.
+    """
+    # Arrange: a table with a row in a category the guide doesn't have today, for a
+    # property the configuration sets, and a line after the table that looks like a row.
+    write_repository(tmp_path, "[*.cs]\nresharper_new = warning\n")
+    new_row = "| Naming Style | New | `New` | `resharper_new` | Hint | {} | Keep. |\n"
+    line_after_table = "\n| not | a row |\n"
+    guide_path = write_inspection_guide(
+        tmp_path, INSPECTION_GUIDE + new_row.format("placeholder") + line_after_table
+    )
+
+    # Act: regenerate the guide.
+    exit_status = sync_settings_guide.main(["--root", str(tmp_path)])
+
+    # Assert: the new row has the configured value and is counted with the other one.
+    # The line after the blank line isn't part of the table, so it's as it was.
+    assert exit_status == 0
+    guide_text = guide_path.read_text(encoding="utf-8")
+    assert guide_text.endswith(
+        new_row.format("`warning` in `[*.cs]`") + line_after_table
+    )
+    assert "**Inventory:** 2 inspections. **Template overrides:** 1 " in guide_text
+
+
+def test_check_mode_cannot_run_without_the_inspection_tables_header(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An inspection guide without its header row gives status 2 and says so.
+
+    The header is how the tool finds the table. Going on without it would pass over
+    every row in silence.
+    """
+    # Arrange: the good guide with its header row renamed, as an edit by hand might.
+    write_repository(tmp_path, "[*.cs]\nindent_size = 4\n")
+    write_inspection_guide(
+        tmp_path, INSPECTION_GUIDE.replace("| Category |", "| Group |")
+    )
+
+    # Act: run the check, the mode in which status 1 means "out of date".
+    exit_status = sync_settings_guide.main(["--root", str(tmp_path), "--check"])
+
+    # Assert: status 2, and the text the header has to start with, so that a person can
+    # put it back.
+    assert exit_status == 2
+    assert "no line starts with '| Category |'" in capsys.readouterr().err

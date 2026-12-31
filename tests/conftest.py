@@ -59,6 +59,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def parse_shard(value: str) -> tuple[int, int]:
     """Read a ``--shard`` value.
 
+    Both parts must be whole numbers in decimal digits, with one ``/`` between them and
+    nothing else, not even a space. ``str.isdecimal`` tests that, and not
+    ``str.isdigit``, which also accepts characters that ``int`` can't convert, such as
+    the superscript in ``²/4``.
+
     Args:
         value: The option's value, such as ``2/4``.
 
@@ -70,7 +75,7 @@ def parse_shard(value: str) -> tuple[int, int]:
 
     """
     index_text, _, count_text = value.partition("/")
-    if not (index_text.isdigit() and count_text.isdigit()):
+    if not (index_text.isdecimal() and count_text.isdecimal()):
         message = f"--shard must look like 2/4, not {value!r}"
         raise pytest.UsageError(message)
 

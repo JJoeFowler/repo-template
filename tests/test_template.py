@@ -1287,6 +1287,34 @@ def fenced_blocks(markdown_text: str, language: str) -> list[str]:
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown_text, re.M | re.S)
 
 
+def test_release_guide_says_what_happens_with_an_old_package_lock(
+    template_copy: Path, tmp_path: Path
+) -> None:
+    """The release guide warns that an old package-lock.json stops the release.
+
+    ``npm ci`` accepts a lockfile with the old version, so CI is green, and the mistake
+    only shows once the tag is pushed. The guide has to say so where the version is set,
+    while it can still be avoided.
+    """
+    # Arrange: a TypeScript repository, the only kind with a package-lock.json.
+    repository = generate(
+        template_copy,
+        tmp_path / "code",
+        {"project_name": "sample-code", "languages": ["typescript"]},
+    )
+
+    # Act: take the section on preparing a release and the one on publishing.
+    guide = (repository / "docs/maintaining/releasing.md").read_text(encoding="utf-8")
+    preparing = guide.split("\n## Preparing a release\n")[1].split("\n## ")[0]
+    publishing = guide.split("\n## Publishing the packages\n")[1].split("\n## ")[0]
+
+    # Assert: the first says that the release stops and what to do then, and the second
+    # that the workflow's check covers the lockfile.
+    assert "The release workflow does, and stops before it publishes" in preparing
+    assert "the fix is a new patch release" in preparing
+    assert "in the manifest and in the lockfile that records it too" in publishing
+
+
 # The two ways the guide documents, since either example can go wrong alone.
 @pytest.mark.parametrize("option", ["--data", "--data-file"])
 def test_documented_commands_for_adding_a_language_work_as_written(
