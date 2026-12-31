@@ -1,8 +1,8 @@
 # Dependabot for the template repository itself: the actions pinned in its own
 # workflow, and its own test tools. It opens ordinary pull requests and never merges
-# anything itself. As in the repositories made from the template, each ecosystem's
-# minor and patch updates arrive together as one weekly pull request, and a major
-# update opens on its own.
+# anything itself. As in the repositories made from the template, all the updates
+# arrive together in one pull request a month, a security update opens as soon as
+# it's found, and a new major version of a package is raised by hand.
 #
 # Two things here aren't covered, so they're updated by hand:
 # - The actions pinned in template/.github/workflows/ci.yml.jinja: Dependabot reads
@@ -16,25 +16,23 @@
 
 version: 2
 
+multi-ecosystem-groups:
+  monthly-updates:
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+
 updates:
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: ci
-    groups:
-      actions:
-        patterns: ["*"]
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: monthly-updates
 
   - package-ecosystem: uv
     directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: build
-    groups:
-      test-tools:
-        patterns: ["*"]
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: monthly-updates
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
