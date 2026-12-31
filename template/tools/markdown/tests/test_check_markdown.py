@@ -624,7 +624,8 @@ def test_command_line_cannot_run_when_git_fails(
 
     monkeypatch.setattr(check_markdown, function_name, fail)
 
-    # Act: run the script as CI does.
+    # Act: run the whole script, because it's main that has to turn the failure into a
+    # status. unwrap-markdown is left out, since the run must stop before it.
     exit_status = check_markdown.main(["--root", str(root), "--skip-unwrap"])
 
     # Assert: status 2. A traceback would give 1 and look like broken Markdown.

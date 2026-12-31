@@ -176,10 +176,13 @@ def test_check_mode_cannot_run_without_the_guide_folder(tmp_path: Path) -> None:
         "[*.cs]\nindent_size = 4\n", encoding="utf-8"
     )
 
-    # Act: run the check as CI does.
+    # Act: run the check, the mode in which status 1 means "out of date", so that the
+    # two statuses could be confused.
     exit_status = sync_settings_guide.main(["--root", str(tmp_path), "--check"])
 
-    # Assert: status 2, the documented status for a guide that couldn't be read.
+    # Assert: status 2, the documented status for a guide that couldn't be read. A
+    # search of the missing folder finds no files and raises nothing, so a tool that
+    # didn't look for the folder would give 1.
     assert exit_status == 2
 
 
@@ -194,10 +197,12 @@ def test_check_mode_cannot_run_when_a_guide_file_is_not_utf_8(tmp_path: Path) ->
     catalog_path = write_repository(tmp_path, "[*.cs]\nindent_size = 4\n")
     catalog_path.write_bytes("Caf\u00e9\n".encode("latin-1"))
 
-    # Act: run the check as CI does.
+    # Act: run the check through main, because that's where the error has to become a
+    # status.
     exit_status = sync_settings_guide.main(["--root", str(tmp_path), "--check"])
 
-    # Assert: status 2, the documented status for a guide that couldn't be read.
+    # Assert: status 2, the documented status for a guide that couldn't be read. An
+    # error that got past main would have ended the test here.
     assert exit_status == 2
 
 

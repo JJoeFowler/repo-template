@@ -145,7 +145,14 @@ class FakeGitHub:
     """
 
     def __init__(self) -> None:
-        """Start as GitHub leaves a new repository: nothing protected."""
+        """Start with nothing protected, but with everything ready for a run to succeed.
+
+        No ruleset or feature is there, merge commits are allowed, workflows get a token
+        that can write, CodeQL's default setup is on, and the CodeQL workflow is off, so
+        every kind of setting has something to change. CI has passed on main's commit,
+        and a successful analysis of it is waiting, which a really new repository
+        wouldn't have yet. A test that needs less than this takes it away itself.
+        """
         self.repository_id = 1001
         self.full_name = REPO
         self.fork = False
@@ -1153,6 +1160,8 @@ def test_a_fork_gets_the_lighter_settings_without_our_workflows() -> None:
     ]
 
 
+# Both modes, because the full settings let a preview through where applying is refused,
+# and here even the preview must stop.
 @pytest.mark.parametrize(
     "extra",
     [pytest.param((), id="preview"), pytest.param(("--apply",), id="apply")],
@@ -1235,6 +1244,8 @@ def test_a_shortened_fork_option_is_refused(
         pytest.param("admin", "no admin rights", id="admin-lost"),
     ],
 )
+# Before the first write, between two writes, and after the last one. The last has no
+# write left to stop, so only the final reading of the repository can notice it.
 @pytest.mark.parametrize(
     "moment",
     [
@@ -1243,6 +1254,8 @@ def test_a_shortened_fork_option_is_refused(
         pytest.param("verifying", id="after-the-last-write"),
     ],
 )
+# Both kinds of settings, because the two kinds of run read the repository at different
+# points.
 @pytest.mark.parametrize(
     "for_fork",
     [pytest.param(False, id="own-repository"), pytest.param(True, id="fork")],
@@ -1333,6 +1346,8 @@ def fork_rulesets() -> list[JsonObject]:
     return rulesets
 
 
+# An active ruleset and a disabled one. The script doesn't check the values of the rules
+# in a disabled ruleset, but a rule that a fork can't have must be refused there too.
 @pytest.mark.parametrize(
     "enforcement",
     [
@@ -1493,12 +1508,20 @@ def test_a_fork_ruleset_that_protects_less_is_refused(
     assert "fork" in message
 
 
+# The branch ruleset is 0 and the tag ruleset is 1. Each is left out once, because a
+# check that looked for only one of them would miss the other.
 @pytest.mark.parametrize("index", [0, 1])
 def test_a_fork_file_without_one_of_the_rulesets_is_refused(
     index: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Leaving a ruleset out must not look like a fork that is fully protected."""
-    # Arrange: the branch or the tag ruleset is missing.
+    """Leaving a ruleset out must not look like a fork that is fully protected.
+
+    The script compares GitHub with what the file asks for. Something the file doesn't
+    ask for is never compared, so the run would report success while the branch or the
+    version tags could still be deleted.
+    """
+    # Arrange: the fork's rulesets without the branch one or the tag one. The other is
+    # as it should be, so only the missing one can be the reason to refuse.
     rulesets = fork_rulesets()
     target = rulesets.pop(index)["target"]
     write_fork_rulesets(tmp_path, rulesets)
@@ -1515,8 +1538,15 @@ def test_a_fork_file_without_one_of_the_rulesets_is_refused(
 
 
 def test_a_fork_can_protect_more_branches_and_tags(tmp_path: Path) -> None:
-    """A fork's own folder may cover more than the settings in the template do."""
-    # Arrange: all branches, and one more kind of tag.
+    """A fork's own folder may cover more than the settings in the template do.
+
+    The tests above are about files that protect less. A script that accepted only the
+    template's own patterns would pass them all, and would also refuse somebody who
+    wants to protect more.
+    """
+    # Arrange: a branch ruleset for "~ALL", which covers the default branch without
+    # naming it, and a tag ruleset for the version tags and one more kind of tag. These
+    # are the two ways to cover more: a wider pattern, and an extra one.
     rulesets = fork_rulesets()
     rulesets[0]["conditions"] = {"ref_name": {"include": ["~ALL"], "exclude": []}}
     rulesets[1]["conditions"] = {
@@ -1525,7 +1555,8 @@ def test_a_fork_can_protect_more_branches_and_tags(tmp_path: Path) -> None:
     write_fork_rulesets(tmp_path, rulesets)
     github = fork_of_another_project()
 
-    # Act: apply them.
+    # Act: apply them, because a preview would show only that the file is accepted, and
+    # not which patterns reach GitHub.
     code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
 
     # Assert: accepted, and GitHub has every branch and both kinds of tags. A run that
@@ -1545,6 +1576,8 @@ def test_a_fork_can_protect_more_branches_and_tags(tmp_path: Path) -> None:
     }
 
 
+# Every field that decides what the repository is: its name, its default branch, and the
+# three that decide who can see or change it. Each value is one that GitHub would take.
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -1555,6 +1588,8 @@ def test_a_fork_can_protect_more_branches_and_tags(tmp_path: Path) -> None:
         ("visibility", "public"),
     ],
 )
+# Both kinds of settings, because each has a repository.json of its own that could name
+# such a field.
 @pytest.mark.parametrize(
     ("for_fork", "settings_dir"),
     [
@@ -1603,7 +1638,9 @@ def test_a_missing_fork_setting_is_not_blamed_on_codeql(
 
     Someone who added what such a message asks for would have the file refused again.
     """
-    # Arrange: a fork's files, with one setting left out.
+    # Arrange: a fork's files, with one ordinary setting left out. It has nothing to do
+    # with CodeQL, and a repository's own file with the same mistake gets the message
+    # that mentions it.
     contents = json.loads(
         (FORK_SETTINGS_DIR / "repository.json").read_text(encoding="utf-8")
     )
@@ -1612,10 +1649,13 @@ def test_a_missing_fork_setting_is_not_blamed_on_codeql(
     shutil.copy(FORK_SETTINGS_DIR / "rulesets.json", tmp_path)
     github = fork_of_another_project()
 
-    # Act: read them as a fork's settings.
+    # Act: apply with --fork, which is what makes the script read the file as a fork's,
+    # and so decides what the message may ask for.
     code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
 
-    # Assert: refused, without a word about CodeQL.
+    # Assert: refused for the missing setting, with nothing written and without a word
+    # about CodeQL. The setting's own message has to be there, since a refusal for
+    # another reason could leave CodeQL out as well.
     assert code == 1
     assert github.writes == []
     message = capsys.readouterr().err
@@ -1623,6 +1663,8 @@ def test_a_missing_fork_setting_is_not_blamed_on_codeql(
     assert "CodeQL" not in message
 
 
+# The two ways round: the full settings given for a fork, and a fork's settings given
+# without --fork, which is the one that would weaken a repository.
 @pytest.mark.parametrize(
     ("fork", "options", "settings_dir"),
     [
@@ -1644,7 +1686,8 @@ def test_one_kind_of_settings_is_refused_as_the_other(
     # Arrange: a repository of the right kind, so only the folder is wrong.
     github = fork_of_another_project() if fork else FakeGitHub()
 
-    # Act: name the folder with the other kind of settings.
+    # Act: apply with the folder that holds the other kind of settings. Both of its
+    # files are right for their own kind, so nothing but the kind can be refused.
     code = run(github, *options, "--settings-dir", str(settings_dir), "--apply")
 
     # Assert: refused before any write. The message names the key that only the full

@@ -51,6 +51,11 @@ def node_id(classname: str, name: str) -> str:
 def read_report(report_text: str) -> dict[str, str]:
     """Read each test's outcome from a JUnit report.
 
+    Each ``testcase`` element is one test. One with a ``failure`` or an ``error`` inside
+    it failed, one with ``skipped`` was skipped, and any other passed. pytest writes an
+    ``error`` when a fixture breaks rather than the test itself, which is no better for
+    a check that every test passed.
+
     Args:
         report_text: The JUnit XML that pytest wrote.
 
@@ -90,6 +95,10 @@ def read_report(report_text: str) -> dict[str, str]:
 def read_collection(collection_text: str) -> list[str]:
     """Read the node IDs from ``pytest --collect-only -q`` output.
 
+    That output has one node ID on each line, then a blank line and a summary such as
+    ``92 tests collected``. Every node ID has a ``::`` between the file and the test,
+    and the other lines don't, so that is what tells them apart.
+
     Args:
         collection_text: The output.
 
@@ -117,6 +126,16 @@ def shard_problems(
     collections: Sequence[list[str]], reports: Sequence[dict[str, str]]
 ) -> list[str]:
     """Compare the shards' reports with the suite they collected.
+
+    The module docstring lists what counts as a problem. Shard 1's collection stands for
+    the suite, which is safe because every other shard's must be equal to it, in the
+    same order. A test that runs in two shards is a problem even when it passes in both:
+    each shard works out the split by itself, so an overlap means that they didn't agree
+    on it.
+
+    Every rule is checked, so one run shows every problem: first those of the
+    collections, then empty shards, repeated tests, missing tests, tests outside the
+    suite, and last each test that failed or was skipped for an unexpected reason.
 
     Args:
         collections: Each shard's full collection, in shard order; at least one.
@@ -169,11 +188,24 @@ def shard_problems(
 def main(argument_list: Sequence[str] | None = None) -> int:
     """Check the shards' uploaded results.
 
+    Reads ``collection.txt`` and ``junit.xml`` from the folder of every shard from 1 to
+    ``--shards``. That number has to be given, because counting the folders that are
+    there would take a cancelled shard for one that never existed. If any file is
+    missing or unreadable, each such shard is reported and nothing is compared, since
+    that shard's tests would only look as if they never ran.
+
+    Each problem is printed as a line starting with ``::error::``, which GitHub shows on
+    the run. Without any, one line says how many tests ran.
+
     Args:
         argument_list: The arguments, or None to read ``sys.argv``.
 
     Returns:
         0 when the shards together ran the whole suite and passed, and 1 otherwise.
+
+    Raises:
+        SystemExit: If the command line is wrong, or ``--shards`` is below 1, with
+            status 2, or ``--help`` was given, with status 0.
 
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])

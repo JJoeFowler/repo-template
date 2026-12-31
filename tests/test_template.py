@@ -39,11 +39,14 @@ IGNORED_WHEN_COPYING: Final = shutil.ignore_patterns(
     ".git", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "__pycache__"
 )
 
+# Answers that every generated repository gets unless a test gives its own. Neither
+# question has a default, so both always have to be answered.
 COMMON_ANSWERS: Final = {
     "project_description": "A repository made by the template's tests.",
     "copyright_year": 2026,
 }
 
+# Every language the template offers, in the order of its question.
 ALL_LANGUAGES: Final = ("python", "typescript", "csharp", "powershell")
 
 # Files that show a language arrived: its folder's README, its guides, and its tools. A
@@ -376,7 +379,9 @@ def test_long_guides_list_all_their_sections(
     ]
 
     # Act: compare each guide's sections with its list. Code blocks are left out first,
-    # because a line in one can look like a heading.
+    # because a line in one can look like a heading. A section is a line that starts
+    # with "## ", and an entry in the list is a bullet that links to an anchor on the
+    # page.
     problems = []
     guides_with_a_list = set()
     for guide in guides:
@@ -687,6 +692,11 @@ def run_decision(
     repository: Path, event: str = "workflow_dispatch", base_revision: str = ""
 ) -> subprocess.CompletedProcess[str]:
     """Run a repository's CI decision script, as its first CI job does.
+
+    The arguments come from the rendered workflow. On GitHub, the shell replaces
+    ``$EVENT_NAME`` and ``$BASE_REVISION`` in them; here, ``event`` and
+    ``base_revision`` take their place. The defaults are a manual run, which has no base
+    to compare with, so only the repository as it is now gets checked.
 
     Args:
         repository: The generated repository's root.

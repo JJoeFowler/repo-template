@@ -27,7 +27,7 @@ is what a CommonMark renderer shows as one: a link inside a code block or an HTM
 comment is skipped, and a destination with balanced parentheses is read whole. Links
 written as raw HTML, such as ``<a href>``, aren't checked, and a reference link to a
 label that isn't defined isn't a link at all, so it isn't reported. A broken link is
-reported at the first line of the paragraph, list item, or table that holds it.
+reported at the first line of the paragraph, list item, or table row that holds it.
 
 ``.unwrapignore`` uses ``.gitignore``'s format, and Git applies it, with ``git ls-files
 --ignored --exclude-from``, so a pattern means exactly what it would mean in
@@ -78,7 +78,8 @@ MARKDOWN_SUFFIX: Final = ".md"
 # (120000) or a submodule (160000) is never read.
 REGULAR_FILE_MODES: Final = frozenset({"100644", "100755"})
 
-# The Python unwrap-markdown needs, and how many files go to one run of it.
+# The Python unwrap-markdown needs, and how many files go to one run of it: few enough
+# that their names fit on every system's command line.
 UNWRAP_PYTHON_VERSION: Final = "3.14"
 UNWRAP_BATCH_SIZE: Final = 100
 
@@ -87,16 +88,25 @@ UNWRAP_FOUND_LINES_TO_JOIN: Final = 3
 
 # A URL scheme, such as https: or mailto:, marks a link outside the repository.
 URL_SCHEME: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+# The exit statuses for the two kinds of failure, which the module docstring explains.
 EXIT_PROBLEMS_FOUND: Final = 1
 EXIT_CANNOT_RUN: Final = 2
 
 
 class UnreadableFileError(Exception):
-    """A tracked file can't be read; the message names it and says why."""
+    """A tracked file can't be read; the message names it and says why.
+
+    It ends the run with status 2, because nothing is known about what is in the file.
+    """
 
 
 class ExclusionFileError(Exception):
-    """``.unwrapignore`` breaks one of the rules this script enforces."""
+    """``.unwrapignore`` breaks one of the rules this script enforces.
+
+    The message gives the line and what to do, but not the file's name, which ``main``
+    adds. It ends the run with status 2, because it isn't known which files to check.
+    """
 
 
 @dataclass(frozen=True)
@@ -194,6 +204,12 @@ def make_parser() -> MarkdownIt:
 def list_tracked_markdown(repository_root: Path) -> tuple[list[str], list[str]]:
     """List the tracked Markdown files, and those skipped because they aren't files.
 
+    It lists everything in Git's index with its file mode, and picks out the Markdown
+    files itself. Asking Git for ``*.md`` would be shorter, but Git compares letter case
+    and would miss ``NOTES.MD``. The mode is what tells an ordinary file from a symbolic
+    link or a submodule, which are never read. A file in the middle of a merge conflict
+    is in the index more than once, and is listed once here.
+
     Args:
         repository_root: The repository's root folder.
 
@@ -203,6 +219,8 @@ def list_tracked_markdown(repository_root: Path) -> tuple[list[str], list[str]]:
 
     Raises:
         subprocess.CalledProcessError: If Git fails, for example outside a repository.
+        OSError: If Git isn't installed, or the root isn't a folder.
+        UnicodeDecodeError: If a tracked path isn't UTF-8.
 
     """
     # S607: a fixed program found on PATH, with no shell, so no argument is run as
@@ -294,6 +312,10 @@ def files_ignored_by(
 ) -> set[str]:
     """Return the Markdown files a .gitignore-format file excludes, as Git decides.
 
+    Git does the matching, so a pattern means exactly what it means in ``.gitignore``.
+    Git answers with every tracked file that matches, of any kind, so the answer is cut
+    down to the given files.
+
     Args:
         repository_root: The repository's root folder.
         exclusion_path: A file of patterns in ``.gitignore``'s format.
@@ -304,6 +326,7 @@ def files_ignored_by(
 
     Raises:
         subprocess.CalledProcessError: If Git fails.
+        UnicodeDecodeError: If the path of an excluded file isn't UTF-8.
 
     """
     # S603, S607: a fixed program found on PATH, with no shell, so no argument is run as
@@ -334,6 +357,13 @@ def exempt_markdown_files(
     mechanism, and must match at least one file. Then Git applies the whole file at
     once, so later patterns, including negations, override earlier ones.
 
+    A pattern with ``!`` isn't tried, because it exempts nothing by itself. Without an
+    exclusion file, every file is checked.
+
+    The whole file is read before any pattern is tried, so a missing reason or stray
+    whitespace anywhere in it is reported before a pattern that matches nothing. Each
+    run reports one mistake, the first it meets.
+
     Args:
         repository_root: The repository's root folder.
         markdown_files: The tracked Markdown files.
@@ -345,6 +375,7 @@ def exempt_markdown_files(
         ExclusionFileError: If a pattern has no reason, has surrounding whitespace, or
             matches nothing.
         subprocess.CalledProcessError: If Git fails.
+        UnicodeDecodeError: If the exclusion file isn't UTF-8.
 
     """
     exclusion_path = repository_root / EXCLUSION_FILE_NAME
@@ -448,6 +479,10 @@ def github_slug(heading_text: str) -> str:
 def inline_text(inline_token: Token) -> str:
     """Return the text a heading renders, from its inline token.
 
+    An anchor is made from what a reader sees, so emphasis marks, a link's destination,
+    and raw HTML tags are left out, while the words inside them stay. A line break
+    inside the heading adds nothing either.
+
     Args:
         inline_token: An ``inline`` token, holding the heading's content.
 
@@ -507,6 +542,11 @@ def anchors_in(tokens: Sequence[Token]) -> Anchors:
 def link_targets(tokens: Sequence[Token]) -> list[tuple[int, str]]:
     """Return every link and image destination, with the line its block starts on.
 
+    The parser gives line numbers for blocks only, so the line is where the paragraph,
+    list item, or table row that holds the link starts. Code blocks and HTML have no
+    link tokens, so nothing in them is returned. A destination used twice is returned
+    twice.
+
     Args:
         tokens: The file's parsed block tokens.
 
@@ -537,6 +577,10 @@ def link_targets(tokens: Sequence[Token]) -> list[tuple[int, str]]:
 def tracked_paths_and_folders(repository_root: Path) -> set[str]:
     """Return every tracked path, and every folder that holds one.
 
+    These are the places a link in the repository may point to. Git tracks only files,
+    so each file's folders are added, up to the root; a folder that holds nothing
+    tracked won't exist on GitHub, and isn't included.
+
     Args:
         repository_root: The repository's root folder.
 
@@ -546,6 +590,7 @@ def tracked_paths_and_folders(repository_root: Path) -> set[str]:
 
     Raises:
         subprocess.CalledProcessError: If Git fails.
+        UnicodeDecodeError: If a tracked path isn't UTF-8.
 
     """
     # S607: a fixed program found on PATH, with no shell, so no argument is run as
@@ -587,6 +632,14 @@ def link_problems(
     because neither will exist on GitHub. An anchor is checked only when it points
     into a tracked Markdown file; an anchor into another kind of file, such as a line
     number in source code, is GitHub's own.
+
+    A target with a scheme, such as ``https:`` or ``mailto:``, or one starting with
+    ``//`` leads outside the repository and isn't checked. One with only an anchor
+    points into the file itself. Percent-encoding, such as ``%20`` for a space, is
+    decoded before a path or an anchor is compared. A heading's anchor matches in any
+    letter case, and an HTML one only exactly. Each broken link gives one problem: for
+    the first of being outside the repository, not being tracked, and having no such
+    anchor.
 
     Args:
         path: The file's path, relative to the repository root.
@@ -650,6 +703,13 @@ def run_unwrap_markdown(
     repository_root: Path, unwrap_markdown: Path, files: Sequence[str]
 ) -> int:
     """Run unwrap-markdown's check on the files, in batches, after ``--``.
+
+    A batch has at most ``UNWRAP_BATCH_SIZE`` files, so that a long list fits on every
+    system's command line. Every batch runs even when an earlier one failed, so one run
+    names every file to fix. What the tool prints goes straight to this script's own
+    output. Without ``--``, a file named ``-h.md`` would be read as an option: the tool
+    would print its help, report success, and check nothing. With no files, nothing is
+    run and the result is 0.
 
     Args:
         repository_root: The repository's root folder, where the paths start.
@@ -760,12 +820,30 @@ def read_markdown_files(
 def main(argument_list: Sequence[str] | None = None) -> int:
     """Run every check and report what each found.
 
+    The module docstring describes the three checks. First everything they need is read:
+    the lists of files, ``.unwrapignore``, and the text of every tracked Markdown file.
+    If any of that fails, no check is run, because a check that couldn't read everything
+    must not count as a pass. Then the skipped and exempt files are listed, so nobody
+    takes them for checked. Whitespace comes next, in the files that aren't exempt, and
+    then links, in every file, with each problem printed as ``path:line: message``.
+    unwrap-markdown is last, again on the files that aren't exempt. It runs even when
+    problems were found before, so that one run shows them all, but not with
+    ``--skip-unwrap`` or when every file is exempt.
+
+    Results go to standard output, and the reason the checks can't run to standard
+    error. When unwrap-markdown can't be started or fails itself, the status is 2 even
+    if a problem was found, because the result isn't complete.
+
     Args:
         argument_list: The arguments, or None to read ``sys.argv``.
 
     Returns:
         0 when everything passes, 1 when a check finds a problem, 2 when the checks
         can't run.
+
+    Raises:
+        SystemExit: If the command line is wrong, with status 2, or ``--help`` was
+            given, with status 0.
 
     """
     arguments = build_argument_parser().parse_args(argument_list)

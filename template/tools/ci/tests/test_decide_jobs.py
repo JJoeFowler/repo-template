@@ -781,6 +781,9 @@ def run_command_line(
     return exit_status, outputs
 
 
+# A small repository that passes every check: Python only, with a complete project. The
+# script looks only at the names of most files, so their contents are a placeholder;
+# the answers and the license are read, so those are real.
 PYTHON_REPOSITORY: Final[dict[str, str | None]] = {
     ".copier-answers.yml": answers_text("code", "mit", ["python"]),
     **dict.fromkeys([*TOOLS, *PYTHON_PROJECT], "x\n"),
@@ -1029,6 +1032,8 @@ def test_command_line_refuses_a_missing_base_except_on_a_first_push(
     assert outputs == []
 
 
+# Answers that differ from PYTHON_REPOSITORY's in all three ways an update must not
+# change: another kind, another license, and no Python.
 DOCUMENTATION_ANSWERS: Final = answers_text("documentation", "content-reserved", [])
 
 

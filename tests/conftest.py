@@ -38,7 +38,12 @@ def isolated_environment(
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    """Add the ``--shard`` option.
+    """Add the ``--shard`` option, which picks the part of the suite to run.
+
+    Its value is ``INDEX/COUNT``, such as ``2/4`` for the second of four shards, counted
+    from 1. pytest calls this hook at startup and stores the value as text;
+    ``parse_shard`` checks it once the tests are collected. Without the option the value
+    is None, and every test runs.
 
     Args:
         parser: pytest's option parser.
@@ -113,6 +118,12 @@ def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
     """Keep only the requested shard's tests, deselecting the rest.
+
+    pytest calls this hook once it has collected the tests. ``assign_shards`` deals out
+    the whole collection, whichever shard is asked for, so machines that each run one
+    shard agree on the split. The tests that stay keep their order, and the others are
+    reported to pytest as deselected, so they show in its summary. Without ``--shard``,
+    nothing changes.
 
     Args:
         config: pytest's configuration.
