@@ -112,6 +112,10 @@ An update changes files only, never the settings on GitHub. When it changes the 
 
 **The Copier version.** The template is tested with Copier 9.19.1, which `_min_copier_version` requires, and every command here pins it with `uvx copier@9.19.1`, so an update gives the same result whenever it's run. Moving to a newer Copier is a template change like any other: raise the version in `copier.yml`, the commands, and the template's own lockfile together, and release it.
 
+## Settings for a fork
+
+A fork of somebody else's project isn't made from this template, but it can use lighter GitHub settings from here. [fork-settings/](fork-settings/README.md) holds them, with a table that compares them with the full ones, and the command that applies them.
+
 ## Changing the template
 
 Suggestions and fixes from anyone are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) explains how, and [SECURITY.md](SECURITY.md) how to report a security problem privately. The template is changed like any other repository: a feature branch, a pull request, and the maintainer's approval, following its own [commit message guide](template/COMMIT_MESSAGE_GUIDE.md.jinja). Then:

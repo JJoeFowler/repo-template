@@ -4,6 +4,10 @@ Without ``--apply`` it only reads GitHub and lists what differs. With ``--apply`
 it changes what differs, reads everything back, and fails if anything still
 differs. It never deletes a ruleset. See docs/repository-setup.md.
 
+With ``--fork`` it applies another folder's lighter settings to a fork instead. A fork
+has the original project's workflows, not this repository's, so nothing is asked of CI
+or CodeQL there.
+
 Everything goes through ``gh api``, so the GitHub CLI's sign-in is used and no
 token is read or stored here.
 
@@ -71,6 +75,17 @@ IDENTIFYING_KEYS: Final = (
     ("actor_type", "actor_id"),
 )
 
+# Rules that wait for a result from CI, a scan, or a deployment. The script can make
+# sure that such a result exists only for this repository's own workflows. In a fork, a
+# rule like these could block every merge.
+RULES_THAT_NEED_WORKFLOWS: Final = (
+    "required_status_checks",
+    "code_scanning",
+    "code_quality",
+    "required_deployments",
+    "workflows",
+)
+
 # Any value JSON can hold, which is all that the files and GitHub can give. Its real
 # shape is unknown until it has been checked.
 type JsonValue = (
@@ -127,15 +142,19 @@ class WantedSettings:
         repository: The fields to set on the repository itself.
         switches: Whether each feature in ``SWITCHES`` should be on, by its key there.
         workflow_permissions: What GitHub Actions workflows may do by default.
-        code_scanning: The state of CodeQL's default setup, which must be off.
+        code_scanning: The state of CodeQL's default setup, which must be off, or None
+            for a fork, where neither it nor the CodeQL workflow is looked at.
         rulesets: The rulesets, in the file's order, each with a different key.
+        for_fork: Whether the settings are for a fork, so nothing in them depends on
+            this repository's workflows.
     """
 
     repository: JsonObject
     switches: dict[str, bool]
     workflow_permissions: JsonObject
-    code_scanning: JsonObject
+    code_scanning: JsonObject | None
     rulesets: list[Ruleset]
+    for_fork: bool
 
 
 @dataclass(frozen=True)
@@ -544,7 +563,8 @@ def _repository_changes(api: Api, repo: str, wanted: WantedSettings) -> list[Cha
     Returns:
         One change for each setting that differs, in the order to make them: the
         repository's own fields, features to turn on, features to turn off, workflow
-        permissions, CodeQL's default setup, and the CodeQL workflow.
+        permissions, CodeQL's default setup, and the CodeQL workflow. The last two are
+        left out for a fork.
 
     Raises:
         SettingsError: GitHub can't be read, or gives an unexpected answer.
@@ -575,6 +595,10 @@ def _repository_changes(api: Api, repo: str, wanted: WantedSettings) -> list[Cha
     lines = differences(permissions, actual, "workflow_permissions")
     if lines:
         changes.append(Change("workflow_permissions", lines, "PUT", url, permissions))
+
+    # A fork keeps whatever scanning the original project has set up.
+    if wanted.code_scanning is None:
+        return changes
 
     url = f"{base}/code-scanning/default-setup"
     actual = _as_object(api("GET", url, None), CODE_SCANNING_NAME)
@@ -653,7 +677,7 @@ def _read_settings(path: Path) -> JsonValue:
     return contents
 
 
-def _load_settings(settings_dir: Path) -> WantedSettings:
+def _load_settings(settings_dir: Path, for_fork: bool) -> WantedSettings:
     """Read and validate the local configuration before any write.
 
     Check the shapes this script depends on, not GitHub's entire evolving API
@@ -661,6 +685,8 @@ def _load_settings(settings_dir: Path) -> WantedSettings:
 
     Args:
         settings_dir: The folder holding ``repository.json`` and ``rulesets.json``.
+        for_fork: Whether the files are for a fork. They must then leave out CodeQL's
+            default setup, and every rule in ``RULES_THAT_NEED_WORKFLOWS``.
 
     Returns:
         What the two files ask for.
@@ -672,19 +698,27 @@ def _load_settings(settings_dir: Path) -> WantedSettings:
     contents = _read_settings(settings_dir / "repository.json")
     rulesets = _read_settings(settings_dir / "rulesets.json")
     message = "repository.json: expected settings objects and boolean switches."
-    expected_keys = {"repository", "workflow_permissions", CODE_SCANNING_NAME}
+    expected_keys = {"repository", "workflow_permissions"}
+    if for_fork:
+        message += f" A fork's file has no {CODE_SCANNING_NAME!r}."
+    else:
+        expected_keys.add(CODE_SCANNING_NAME)
+
     if not isinstance(contents, dict) or set(contents) != expected_keys | set(SWITCHES):
         raise SettingsError(message)
 
     repository = contents["repository"]
     workflow_permissions = contents["workflow_permissions"]
-    code_scanning = contents[CODE_SCANNING_NAME]
-    if (
-        not isinstance(repository, dict)
-        or not isinstance(workflow_permissions, dict)
-        or not isinstance(code_scanning, dict)
-    ):
+    if not isinstance(repository, dict) or not isinstance(workflow_permissions, dict):
         raise SettingsError(message)
+
+    code_scanning: JsonObject | None = None
+    if not for_fork:
+        default_setup = contents[CODE_SCANNING_NAME]
+        if not isinstance(default_setup, dict):
+            raise SettingsError(message)
+
+        code_scanning = default_setup
 
     switches = {}
     for setting in SWITCHES:
@@ -699,17 +733,52 @@ def _load_settings(settings_dir: Path) -> WantedSettings:
         message = "repository.json: security updates require Dependabot alerts."
         raise SettingsError(message)
 
+    if for_fork:
+        # Before the shapes are checked, or a rule that a fork can't have at all could
+        # be reported as one with a wrong value.
+        _check_fork_rules(rulesets)
+
+    parsed_rulesets = _parse_rulesets(rulesets)
     return WantedSettings(
         repository=repository,
         switches=switches,
         workflow_permissions=workflow_permissions,
         code_scanning=code_scanning,
-        rulesets=_parse_rulesets(rulesets),
+        rulesets=parsed_rulesets,
+        for_fork=for_fork,
     )
 
 
+def _check_fork_rules(contents: JsonValue) -> None:
+    """Check that no ruleset for a fork waits for a workflow's result.
+
+    A ruleset that isn't active is refused too, because switching it on in the browser
+    later would block merging just the same.
+
+    Args:
+        contents: The fork's decoded rulesets.json. Its shape hasn't been checked, so
+            anything of another shape is skipped here, and reported by that check.
+
+    Raises:
+        SettingsError: One of them has a rule from ``RULES_THAT_NEED_WORKFLOWS``.
+    """
+    for ruleset in contents if isinstance(contents, list) else []:
+        rules = ruleset.get("rules") if isinstance(ruleset, dict) else None
+        for rule in rules if isinstance(rules, list) else []:
+            rule_type = rule.get("type") if isinstance(rule, dict) else None
+            if rule_type in RULES_THAT_NEED_WORKFLOWS:
+                message = (
+                    f"rulesets.json: the rule {rule_type!r} can't be used "
+                    "for a fork, because the script can't tell whether the fork's own "
+                    "workflows report that result."
+                )
+                raise SettingsError(message)
+
+
 def _check_managed_values(
-    repository: JsonObject, workflow_permissions: JsonObject, code_scanning: JsonObject
+    repository: JsonObject,
+    workflow_permissions: JsonObject,
+    code_scanning: JsonObject | None,
 ) -> None:
     """Check that repository.json gives every setting the guides rely on a valid value.
 
@@ -720,7 +789,8 @@ def _check_managed_values(
         repository: The file's fields for the repository itself. Other fields than the
             required ones are allowed, and left for GitHub to check.
         workflow_permissions: The file's workflow permissions.
-        code_scanning: The file's state for CodeQL's default setup.
+        code_scanning: The file's state for CodeQL's default setup, or None for a fork,
+            whose file doesn't have one.
 
     Raises:
         SettingsError: A value is missing or isn't one of those allowed.
@@ -749,12 +819,15 @@ def _check_managed_values(
         or not isinstance(
             workflow_permissions.get("can_approve_pull_request_reviews"), bool
         )
-        or code_scanning != {"state": "not-configured"}
+        or code_scanning not in (None, {"state": "not-configured"})
     ):
-        message = (
-            "repository.json: missing or invalid managed setting. CodeQL's default "
-            f"setup must be not-configured, because {CODEQL_WORKFLOW} scans instead."
-        )
+        message = "repository.json: missing or invalid managed setting."
+        if code_scanning is not None:
+            message += (
+                " CodeQL's default setup must be not-configured, because "
+                f"{CODEQL_WORKFLOW} scans instead."
+            )
+
         raise SettingsError(message)
 
 
@@ -944,6 +1017,26 @@ def _repo_info(api: Api, repo: str) -> JsonObject:
     return info
 
 
+def _check_is_fork(api: Api, repo: str) -> None:
+    """Check that the lighter settings are about to be used on a fork.
+
+    On any other repository they would replace stronger rules of the same name, and main
+    would lose its protection without anyone asking for that.
+
+    Args:
+        api: How to call GitHub.
+        repo: The repository, as ``owner/name``.
+
+    Raises:
+        SettingsError: The repository isn't a fork or isn't the one asked for, or the
+            sign-in has no admin rights.
+    """
+    info = _repo_info(api, repo)
+    if not _field(info, "fork", bool, "the repository"):
+        message = f"{repo} isn't a fork; --fork is only for the lighter fork settings."
+        raise SettingsError(message)
+
+
 def check_ready(api: Api, repo: str) -> str:
     """Require a successful GitHub Actions gate on the current main commit.
 
@@ -966,7 +1059,10 @@ def check_ready(api: Api, repo: str) -> str:
     """
     info = _repo_info(api, repo)
     if _field(info, "fork", bool, "the repository"):
-        message = f"{repo} is a fork; apply settings only to the upstream repository."
+        message = (
+            f"{repo} is a fork, without the workflows these settings require. Use "
+            "--fork with the folder that has the settings for forks."
+        )
         raise SettingsError(message)
 
     if _field(info, "default_branch", str, "the repository") != "main":
@@ -1188,6 +1284,9 @@ def apply(
     REST API: report partial failure rather than automatically undoing remote
     settings.
 
+    A fork's rulesets wait for no workflow, so CI, CodeQL, and the commit that main is
+    at aren't looked at there.
+
     Args:
         api: How to call GitHub.
         repo: The repository, as ``owner/name``.
@@ -1234,8 +1333,8 @@ def apply(
         raise SettingsError(message)
 
     if current:
-        head = check_ready(api, repo)
-        if any(
+        head = None if wanted.for_fork else check_ready(api, repo)
+        if head is not None and any(
             change.ruleset is not None and change.ruleset.requires_codeql
             for change in current
         ):
@@ -1246,7 +1345,11 @@ def apply(
         ordered = sorted(current, key=_is_for_branches)
         pending = list(current)
         for change in ordered:
-            if _is_for_branches(change) and check_ready(api, repo) != head:
+            if (
+                head is not None
+                and _is_for_branches(change)
+                and check_ready(api, repo) != head
+            ):
                 message = "main moved during apply; preview and verify the new commit."
                 raise SettingsError(message)
 
@@ -1350,7 +1453,6 @@ def main(argument_list: Sequence[str] | None = None, api: Api = gh_api) -> int:
     parser.add_argument(
         "--settings-dir",
         type=Path,
-        default=SETTINGS_DIR,
         help="the folder with repository.json and rulesets.json "
         "(default: this repository's .github/settings)",
     )
@@ -1359,7 +1461,15 @@ def main(argument_list: Sequence[str] | None = None, api: Api = gh_api) -> int:
         action="store_true",
         help="apply after explicitly reviewing additional local rulesets",
     )
+    parser.add_argument(
+        "--fork",
+        action="store_true",
+        help="the repository is a fork; needs --settings-dir with settings for forks",
+    )
     arguments = parser.parse_args(argument_list)
+    if arguments.fork and arguments.settings_dir is None:
+        parser.error("--fork needs --settings-dir with the settings for forks")
+
     writing = False
 
     def tracked_api(method: HttpMethod, path: str, body: JsonValue) -> JsonValue:
@@ -1386,8 +1496,11 @@ def main(argument_list: Sequence[str] | None = None, api: Api = gh_api) -> int:
         return api(method, path, body)
 
     try:
-        wanted = _load_settings(arguments.settings_dir)
-        if arguments.apply:
+        settings_dir = arguments.settings_dir or SETTINGS_DIR
+        wanted = _load_settings(settings_dir, arguments.fork)
+        if arguments.fork:
+            _check_is_fork(api, arguments.repo)
+        elif arguments.apply:
             check_ready(api, arguments.repo)
         else:
             _repo_info(api, arguments.repo)
