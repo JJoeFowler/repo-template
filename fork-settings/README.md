@@ -40,14 +40,14 @@ Nothing stops a pull request in a fork from being merged while CI is failing, so
 
 Bring them in with `git push`, not through a pull request in the fork. A pull request there can only be squashed or rebased, which makes new commits out of the original ones. Git then doesn't know that the fork has them, and offers them again at the next update, often with conflicts.
 
-From a clone of the fork that has the original project as the remote `upstream`, and with the fork's own default branch in place of `main` if it's called something else:
+The two default branches can have different names, so look both up first: the fork's, and the original project's. From a clone of the fork that has the original project as the remote `upstream`, with the real names in place of `FORK_BRANCH` and `UPSTREAM_BRANCH`:
 
 ```bash
-git switch main
-git pull --ff-only origin main
+git switch FORK_BRANCH
+git pull --ff-only origin FORK_BRANCH
 git fetch upstream
-git merge upstream/main
-git push origin main
+git merge upstream/UPSTREAM_BRANCH
+git push origin FORK_BRANCH
 ```
 
 If the fork has commits of its own on that branch, `git merge` makes a merge commit, which these rules allow. Never squash the update, rebase the branch, or push it with force: the rules refuse a push that overwrites history. Push a new version tag by its name, such as `git push origin v1.2.0`.
@@ -85,5 +85,7 @@ The next update from the original project shows whether it still gets through. T
 ## Changing them
 
 Change the two files through a reviewed pull request, then apply them to each fork again. A fork that needs something else can have a folder of its own, given with `--settings-dir`. The script accepts only rules that can't refuse an update or wait for a result that never comes: `deletion` and `non_fast_forward` for a branch, and those two and `update` for a tag. It refuses any other rule, and any `bypass_actors`, before it reads anything from GitHub.
+
+Such a folder can protect more than this one, but not less, because its rulesets replace the fork's own ones of the same name. Every ruleset has to be active, with all of the rules above for its kind, and nothing under `exclude`. One has to include the default branch, as `~DEFAULT_BRANCH`, and one the version tags, as `refs/tags/v*`. Only `~ALL` counts in place of these two; the script doesn't work out what other patterns cover. To take protection away from a fork, change it on GitHub, where you see what you're doing.
 
 The list of rulesets is under the key `fork_rulesets`, which a repository's own `rulesets.json` doesn't have. That's how the script notices that one of the two files was copied from the wrong folder.

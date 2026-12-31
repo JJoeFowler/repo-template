@@ -80,15 +80,24 @@ IDENTIFYING_KEYS: Final = (
     ("actor_type", "actor_id"),
 )
 
-# The rules a fork's ruleset may have, by its target. They stop work from being deleted
-# or overwritten, and never refuse a commit or a new tag from the original project, or
-# wait for a result that its workflows may not report. It's a list of what is allowed,
-# because GitHub keeps adding kinds of rules. "update" is only for tags: on a branch it
-# would refuse every push.
+# The rules of a fork's ruleset, by its target: it needs all of them, and may have no
+# others. They stop work from being deleted or overwritten, and never refuse a commit or
+# a new tag from the original project, or wait for a result that its workflows may not
+# report. Others are refused by default, because GitHub keeps adding kinds of rules.
+# "update" is only for tags: on a branch it would refuse every push.
 FORK_RULES: Final = {
     "branch": ("deletion", "non_fast_forward"),
     "tag": ("deletion", "non_fast_forward", "update"),
 }
+
+# What a fork's rulesets have to protect, by target: the pattern for it, which "~ALL"
+# covers too.
+FORK_PROTECTS: Final = {"branch": "~DEFAULT_BRANCH", "tag": "refs/tags/v*"}
+
+# Fields that GitHub takes along with the settings, but that change which repository it
+# is, who can see it, or which branch the rulesets protect. Those are decisions to make
+# on GitHub, not side effects of applying a file.
+NOT_SETTINGS: Final = ("name", "default_branch", "archived", "private", "visibility")
 
 # The key that holds the list of rulesets in a fork's rulesets.json. A repository's own
 # file is only the list, so neither file can be taken for the other.
@@ -736,6 +745,16 @@ def _load_settings(settings_dir: Path, for_fork: bool) -> WantedSettings:
     if not isinstance(repository, dict) or not isinstance(workflow_permissions, dict):
         raise SettingsError(message)
 
+    # With another name, for example, the next check would stop the run halfway. With
+    # another default branch, the one that people work on would lose its protection.
+    for field_name in NOT_SETTINGS:
+        if field_name in repository:
+            message = (
+                f"repository.json: {field_name!r} can't be changed with this file. "
+                "Take it out, and change it on GitHub if it needs to be."
+            )
+            raise SettingsError(message)
+
     code_scanning: JsonObject | None = None
     if not for_fork:
         default_setup = contents[CODE_SCANNING_NAME]
@@ -841,7 +860,8 @@ def _parse_rulesets(contents: JsonValue, for_fork: bool) -> list[Ruleset]:
 
     Raises:
         SettingsError: It's the other kind of file, it has no list with at least one
-            ruleset, a ruleset is invalid, or two have the same name and target.
+            ruleset, a ruleset is invalid, two have the same name and target, or a
+            fork's rulesets leave its default branch or its version tags unprotected.
     """
     if for_fork:
         if not isinstance(contents, dict) or set(contents) != {FORK_RULESETS_NAME}:
@@ -874,7 +894,66 @@ def _parse_rulesets(contents: JsonValue, for_fork: bool) -> list[Ruleset]:
         keys.add(ruleset.key)
         rulesets.append(ruleset)
 
+    if for_fork:
+        _check_fork_is_protected(rulesets)
+
     return rulesets
+
+
+def _check_fork_is_protected(rulesets: Sequence[Ruleset]) -> None:
+    """Check that a fork's rulesets cover its default branch and its version tags.
+
+    A ruleset replaces the fork's own one of the same name as a whole. One that points
+    somewhere else would therefore take the protection away, and the run would still
+    report success.
+
+    Args:
+        rulesets: The file's rulesets, each already checked by itself.
+
+    Raises:
+        SettingsError: No ruleset covers one of the two.
+    """
+    for target, pattern in FORK_PROTECTS.items():
+        covered: list[JsonValue] = []
+        for ruleset in rulesets:
+            if ruleset.target == target:
+                covered += _fork_patterns(ruleset.body, ruleset.key)
+
+        if pattern not in covered and "~ALL" not in covered:
+            message = (
+                f"rulesets.json: a fork needs a {target} ruleset that includes "
+                f"{pattern!r}, written like this, or '~ALL'. Other patterns may be "
+                "added, but aren't checked."
+            )
+            raise SettingsError(message)
+
+
+def _fork_patterns(ruleset: JsonObject, key: RulesetKey) -> list[JsonValue]:
+    """Read which branches or tags a fork's ruleset is for.
+
+    Args:
+        ruleset: The ruleset, as the file has it.
+        key: Its name and target.
+
+    Returns:
+        The patterns it includes.
+
+    Raises:
+        SettingsError: It has another kind of condition, or leaves something out.
+    """
+    conditions = ruleset.get("conditions")
+    names = conditions.get("ref_name") if isinstance(conditions, dict) else None
+    include = names.get("include") if isinstance(names, dict) else None
+    if not isinstance(include, list) or conditions != {
+        "ref_name": {"include": include, "exclude": []}
+    }:
+        message = (
+            f"rulesets.json: the fork ruleset {key[0]!r} must say what it's for with "
+            "only 'ref_name', and exclude nothing."
+        )
+        raise SettingsError(message)
+
+    return include
 
 
 def _parse_ruleset(item: JsonValue, for_fork: bool) -> Ruleset:
@@ -934,7 +1013,12 @@ def _parse_ruleset(item: JsonValue, for_fork: bool) -> Ruleset:
     # Before the rules' values are checked, or a rule that a fork can't have at all
     # could be reported as one with a wrong value.
     if for_fork:
-        _check_fork_ruleset(key, rule_types, has_bypass=bool(bypass_actors))
+        _check_fork_ruleset(
+            key,
+            rule_types,
+            has_bypass=bool(bypass_actors),
+            is_active=enforcement == "active",
+        )
 
     scan_tools: list[str] = []
     for rule in rules:
@@ -951,21 +1035,22 @@ def _parse_ruleset(item: JsonValue, for_fork: bool) -> Ruleset:
 
 
 def _check_fork_ruleset(
-    key: RulesetKey, rule_types: Sequence[str], has_bypass: bool
+    key: RulesetKey, rule_types: Sequence[str], has_bypass: bool, is_active: bool
 ) -> None:
-    """Check that a ruleset lets the original project's updates in, and binds everyone.
+    """Check that a ruleset lets the original project's updates in, and protects.
 
-    A ruleset that isn't active is checked too, because switching it on in the browser
-    later would have the same effect.
+    It replaces the fork's own ruleset of the same name. One that is switched off, or
+    has fewer rules, would take protection away while the run reports success.
 
     Args:
         key: The ruleset's name and target; the target is ``branch`` or ``tag``.
         rule_types: The type of each of its rules.
         has_bypass: Whether it names anyone who may bypass its rules.
+        is_active: Whether its rules are enforced.
 
     Raises:
-        SettingsError: It has a rule that isn't in ``FORK_RULES`` for its target, or it
-            lets somebody bypass its rules.
+        SettingsError: Its rules aren't those in ``FORK_RULES`` for its target, it lets
+            somebody bypass them, or it isn't active.
     """
     name, target = key
     allowed_rules = FORK_RULES[target]
@@ -983,6 +1068,14 @@ def _check_fork_ruleset(
         message = (
             f"rulesets.json: the fork ruleset {name!r} must have no bypass_actors, "
             "because its rules are for everyone."
+        )
+        raise SettingsError(message)
+
+    missing_rules = [rule for rule in allowed_rules if rule not in rule_types]
+    if missing_rules or not is_active:
+        message = (
+            f"rulesets.json: the fork ruleset {name!r} must be active and have all of "
+            f"these rules, or it would protect less: {', '.join(allowed_rules)}."
         )
         raise SettingsError(message)
 
