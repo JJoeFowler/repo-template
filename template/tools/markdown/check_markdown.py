@@ -836,7 +836,7 @@ def main(argument_list: Sequence[str] | None = None) -> int:
                 repository_root, arguments.unwrap_markdown, checked_files
             )
         except FileNotFoundError:
-            print("error: uv isn't installed; see CONTRIBUTING.md", file=sys.stderr)
+            print("error: uv isn't installed; see CONTRIBUTING_AI.md", file=sys.stderr)
             return EXIT_CANNOT_RUN
         except OSError as run_error:
             print(f"error: can't run unwrap-markdown: {run_error}", file=sys.stderr)

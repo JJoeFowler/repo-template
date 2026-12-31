@@ -1,9 +1,13 @@
-# Releasing
+# Releasing (for maintainers only)
+
+> [!CAUTION]
+>
+> **FOR MAINTAINERS ONLY.** That means the maintainer and the AI assistants working for him. If you're contributing, you don't need this page.
 
 {% if repo_kind == "documentation" -%}
-This page is for the maintainer, and for anyone he has approved to mark a milestone. This repository isn't published as a package, so it has no releases in the package sense. When the maintainer wants to mark a milestone, such as a finished draft, it's an annotated tag (a named, dated mark with a message) on `main`, `vMAJOR.MINOR.PATCH`, made as [Tagging a release](#tagging-a-release) describes. Nothing is published when a tag is pushed.
+This repository isn't published as a package, so it has no releases in the package sense. When the maintainer wants to mark a milestone, such as a finished draft, it's an annotated tag (a named, dated mark with a message) on `main`, `vMAJOR.MINOR.PATCH`, made as [Tagging a release](#tagging-a-release) describes. Nothing is published when a tag is pushed.
 {%- else -%}
-This page is for the maintainer, and for anyone he has approved to make a release: choosing the version number, preparing the release, tagging it, and publishing it.
+This page covers the whole of a release: choosing the version number, preparing the release, tagging it, and publishing it.
 
 > **This repository:** describe what is released, where it's published, and under which version numbers, then delete this note. The defaults below assume one version number for the whole repository.
 
@@ -31,7 +35,7 @@ The maintainer chooses it when approving the tag: a new minor version for a mile
 {%- else -%}
 The next version number is decided as part of the release approval. While the version is `0.x`:
 
-- **A breaking change raises the minor version**, as in `0.1.0` to `0.2.0`: an incompatible change to the public API, a change to output that callers may rely on, or raising the minimum supported language or runtime version. It's marked as a [breaking change](../../COMMIT_MESSAGE_GUIDE.md#the-subject-line) in its commit.
+- **A breaking change raises the minor version**, as in `0.1.0` to `0.2.0`: an incompatible change to the public API, a change to output that callers may rely on, or raising the minimum supported language or runtime version. It's marked as a [breaking change](../../COMMIT_MESSAGE_GUIDE_AI.md#the-subject-line) in its commit.
 - **Everything else is a patch release**, as in `0.2.0` to `0.2.1`: new features that break nothing, fixes, speed improvements, documentation, and packaging fixes. Work that changes nothing a user installs, such as tests or CI, needs no release at all.
 
 From `1.0.0`, the usual [semantic versioning](https://semver.org/) rules apply: a breaking change raises the major version, a new feature the minor version, and a fix the patch version.

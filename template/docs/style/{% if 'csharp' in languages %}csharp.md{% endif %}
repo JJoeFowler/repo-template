@@ -148,7 +148,7 @@ Every type and member has XML documentation: classes, nested types, constructors
 
 The rules for what a test checks and how it's documented are in [STYLE.md](../../STYLE.md#tests). In C#:
 
-- **Tests use xUnit v3**, with **AwesomeAssertions** for assertions and **NSubstitute** for substitutes. These are development-only tools, so their licenses (Apache 2.0 for xUnit and AwesomeAssertions, BSD for NSubstitute) meet the [license rules](../../CONTRIBUTING.md#licenses).
+- **Tests use xUnit v3**, with **AwesomeAssertions** for assertions and **NSubstitute** for substitutes. These are development-only tools, so their licenses (Apache 2.0 for xUnit and AwesomeAssertions, BSD for NSubstitute) meet the [license rules](../../CONTRIBUTING_AI.md#licenses).
 - **Name test methods `MethodName_WhenSpecificCondition_ShouldExpectedResult`**, naming the actual condition, never `WhenInputIsValid`.
 - **Every test class, method, fixture, helper, and data provider has XML documentation** that meets the same standard as production code, explaining Arrange, Act, and Assert in plain language for someone new to the system.
 - **In the method body, use `// Arrange:`, `// Act:`, and `// Assert:` comments** with complete, scenario-specific sentences, as STYLE.md describes.

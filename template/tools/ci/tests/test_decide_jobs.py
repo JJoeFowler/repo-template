@@ -128,7 +128,7 @@ def test_real_project_runs_for_its_own_and_shared_changes_only(
     packages read or a data file in docs/, runs every language, because the script
     can't tell which one reads it. Markdown outside the language folders is prose,
     and another language's folder isn't this one's: the layout rule in
-    CONTRIBUTING.md says a project never reads either.
+    CONTRIBUTING_AI.md says a project never reads either.
     """
     # Arrange: a complete Python project, so it can run, beside a TypeScript
     # placeholder, so there is another language's folder that a change can be in.

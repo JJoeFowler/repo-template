@@ -58,7 +58,7 @@ The last section, [This repository](#this-repository), adds the rules specific t
 
 **Write the simplest code that meets the contract, and make every piece of complexity justify itself.** Before building something, ask: does a well-established library already do this? Is there a simpler design that keeps the same promise? Is this guarding against a problem a real user could actually hit? A careful standard of documentation is no reason to write more code: well-documented complexity is still complexity, and every extra line is another place for a mistake to hide.
 
-**Use an established library before writing your own.** If a well-established library with an acceptable license (see [Licenses](CONTRIBUTING.md#licenses)) already does what's needed, use it rather than re-implementing it. Write your own only when nothing suitable exists: nothing with an acceptable license, or nothing maintained well enough. A good but unmaintained project can also be forked. Check this before any design is written, not after the code exists.
+**Use an established library before writing your own.** If a well-established library with an acceptable license (see [Licenses](CONTRIBUTING_AI.md#licenses)) already does what's needed, use it rather than re-implementing it. Write your own only when nothing suitable exists: nothing with an acceptable license, or nothing maintained well enough. A good but unmaintained project can also be forked. Check this before any design is written, not after the code exists.
 
 **When a library has a bug,** first confirm it really is one, against the specification or a reference implementation, not just against another library. Then search the project's issues to see whether it's already reported; if it isn't, draft a report for the maintainer to file. Work around it in this repository's code with the simplest safe behavior, usually refusing the affected case, and test that behavior. Add a small canary test that shows the library still has the bug and fails once an upgrade fixes it, so the workaround can go; each language file says how. Versions stay pinned in the lockfiles, so upgrades are deliberate.
 
@@ -273,7 +273,7 @@ def test_to_fixed_with_exact_halfway_value_rounds_up() -> None:
 - **Each language uses its standard formatter at the formatter's default settings**, including line width, so the code looks the way that language's developers expect; each language file names the formatter and the width. Don't fight the formatter by hand.
 - **Types are checked in the strictest standard mode** the language's checker offers.
 - **Fix every warning at its source.** A suppression is a last resort: it must be as narrow as possible, name the exact rule, and say why it's needed. Never turn a rule off for a whole package, or change formatting settings, to avoid fixing code.
-- **Text files use LF line endings and UTF-8**, so every operating system sees the same bytes and diffs stay clean; [CONTRIBUTING.md](CONTRIBUTING.md#documentation-markdown-and-line-endings) has the details.
+- **Text files use LF line endings and UTF-8**, so every operating system sees the same bytes and diffs stay clean; [CONTRIBUTING_AI.md](CONTRIBUTING_AI.md#documentation-markdown-and-line-endings) has the details.
 
 ## What's enforced, and what's reviewed
 

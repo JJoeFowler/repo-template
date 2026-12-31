@@ -1,0 +1,528 @@
+# Commit Message Guide for AI Assistants
+
+> [!NOTE]
+>
+> **FOR AI ASSISTANTS.** People need only the short guide, [COMMIT_MESSAGE_GUIDE.md](COMMIT_MESSAGE_GUIDE.md).
+
+**This is the full guide, for every commit message and pull request description an AI assistant writes here, whoever it's working for.**
+
+The bar is high on purpose. This repository is maintained with a lot of help from AI, and an assistant doesn't remember what an earlier one did. The commit messages are the record: what was done, why, how it works, and how it was checked. If you only remember three things, make them these:
+
+1. **A commit message explains why the change was made and how it works**, not just what changed. The diff already shows what changed.
+2. **Nothing reaches `main` except through a reviewed pull request.** An assistant working on the maintainer's behalf gets explicit approval before each commit, push, merge, or tag, as [Approval and privacy](docs/maintaining/approval.md) describes.
+3. **A release is a version tag**, and in a repository that publishes packages, pushing it publishes them permanently.
+
+Placeholders in angle brackets, such as `<number>`, stand for real values; they're never typed literally.
+
+## Contents
+
+- [The other guides](#the-other-guides)
+- [The one rule](#the-one-rule)
+- [Writing a commit message](#writing-a-commit-message)
+  - [Gather the evidence first](#gather-the-evidence-first)
+  - [The subject line](#the-subject-line)
+  - [The body](#the-body)
+  - [Length](#length)
+  - [The AI trailer](#the-ai-trailer)
+- [Pull request descriptions](#pull-request-descriptions)
+- [Squash merges](#squash-merges)
+- [Commit types and scopes](#commit-types-and-scopes)
+- [Examples](#examples)
+- [Checklist before showing a draft](#checklist-before-showing-a-draft)
+
+## The other guides
+
+How a finished change gets into `main`, and then into a release, is in `docs/maintaining/`. These pages are for the maintainer and the assistants working for him:
+
+- [Approval and privacy](docs/maintaining/approval.md): what needs the maintainer's approval, how to ask for it, and what to check before anything becomes public.
+- [Branches](docs/maintaining/branches.md): how work moves from a branch to `main`, rebasing, and why branches are kept.
+- [Merging](docs/maintaining/merging.md): merging a pull request, and checking the result.
+- [Releasing](docs/maintaining/releasing.md): version numbers, tags, and publishing.
+- [Looking after the repository](docs/maintaining/repository.md): its protection, its automated checks, setting up a new repository, and updating from the template.
+
+## The one rule
+
+**A commit message records why a change was made and how it works, not just what changed.**
+
+Only the message can explain the problem being solved, the reasoning behind the approach, the alternatives that were turned down, and what a reviewer should watch for. A message that only restates the diff ("Update expr.py", "Fix tests") has failed, however accurate it is. A future reader, whether a person or an AI being caught up, should be able to understand the change from the message alone, without the conversation it came from.
+
+## Writing a commit message
+
+### Gather the evidence first
+
+A message written from memory, or from a glance at the file names, misses things. Before drafting, read the change itself and enough history to know what led to it.
+
+**The change.** Stage what the commit will hold, then read exactly that:
+
+```bash
+git status --short
+git diff --staged --name-status
+git diff --staged --stat
+git diff --staged
+```
+
+`--name-status` gives the list for Files Changed, and `--stat` shows how large the change is. A new file appears only once it's staged. When the plain diff is hard to read, add an option:
+
+- `--ignore-all-space` (or `-w`) hides whitespace changes, for a change that re-indents or reformats. Read the plain diff too where indentation carries meaning, as in Python and YAML.
+- `--word-diff` marks changed words instead of whole lines, for prose and other wording.
+
+**The history.** A change often makes sense only beside what came before it: what was tried, what was fixed, and what was meant. Read earlier commits with their messages and their diffs:
+
+```bash
+git log -p --reverse origin/main..HEAD    # the commits already on this branch
+git log -p -n 5 -- <path>                 # recent changes to a file
+```
+
+How far back to go is a judgment. A change that stands alone needs little history. A fix, a follow-up, or a change of direction needs enough to explain what went wrong or what's being replaced: follow it back to the commit that introduced the problem. Don't read more than the message needs.
+
+A squash message covers a whole branch, so it needs the same evidence as a pull request description: see [Gather the evidence for a pull request](#gather-the-evidence-for-a-pull-request).
+
+### The subject line
+
+The subject is the message's first line. It uses one of these forms, based on [Conventional Commits](https://www.conventionalcommits.org/) with a few stricter local rules:
+
+- `type: description`
+- `type(scope): description`
+- `type!: description` or `type(scope)!: description`, for a breaking change
+
+The rules for it:
+
+- **The description is a specific, lowercase, imperative phrase**: "add", "fix", "remove", not "added" or "adds". Someone scanning the log should know what the commit is about.
+- **The subject has 72 characters or fewer**, because `git log --oneline` and GitHub's commit list cut off longer ones.
+- **A blank line follows it.**
+- **A squash commit's subject ends with its pull request number**, as in `(#12)`, within the 72 characters. A rebase-merged commit's doesn't, because GitHub already links it to its pull request.
+
+| Type        | Use it for |
+|-------------|------------|
+| `feat:`     | A new package, or a new capability. |
+| `fix:`      | A bug fix. |
+| `test:`     | Adding or improving tests, with no change to what the code does. |
+| `docs:`     | READMEs, this guide, and other documentation. |
+| `style:`    | Formatting-only changes, such as whitespace, line breaks, or line endings, with no change in meaning. |
+| `refactor:` | Restructuring code without changing what it does. |
+| `perf:`     | A change made to improve speed or memory use. |
+| `build:`    | Package manifests, lockfiles, dependencies, versions, and the development environment. |
+| `ci:`       | Automated checks, such as GitHub Actions. |
+| `chore:`    | Housekeeping: `.gitignore`, `.gitattributes`, renames, file moves. |
+| `revert:`   | Undoing an earlier commit. The body names the commit being reverted and explains why. |
+
+If a commit really fits two types, choose the one that matters most to a later reader. If it's really two unrelated changes, split it into two commits. When a commit is about one part of the repository, name that part in parentheses, as the scope. A repository can add types of its own for the kinds of content it holds, such as `notes:` for session notes in a documentation repository; they follow the same rules. This repository's own types and scopes are under [Commit types and scopes](#commit-types-and-scopes).
+
+**Breaking changes.** A breaking change alters documented behavior: it renames a public function, say, changes a default, or raises the minimum supported language version. Its commit needs both of these markers, although Conventional Commits accepts either one alone:
+
+- **`!` immediately before the colon**, as in `feat(python)!: rename load_config to read_settings`.
+- **A `BREAKING-CHANGE:` line at the start of the footer block**, saying what breaks and what users need to do. If it runs past one line, indent each continuation line by one space, which is how Git continues a trailer.
+
+Spell `BREAKING-CHANGE:` with the hyphen. Git doesn't accept a space in a trailer's name, so `BREAKING CHANGE:` would stop Git from reading the footer as trailers, and the `Co-Authored-By` lines after it would be lost.
+
+### The body
+
+The body is plain text, wrapped at about 80 columns so it reads comfortably in a terminal. File paths, URLs, and commands are never broken across lines, even when they run past 80 columns. Bullets are fine; tables and Markdown bold or italics aren't, because commit messages are read as raw text.
+
+Every commit, including a squash commit, uses these sections, in this order. Each heading is a title line, then a line of hyphens the same length, then a blank line.
+
+1. **TL;DR**: the whole message in one to three sentences, for a person who reads nothing else. Write what a busy developer would type if this were the entire commit message: what changed, and anything a reader must know or do. Leave out file names, reasoning, and anything that only makes sense after reading further down.
+2. **Summary**: the introduction to the rest: what the commit does and why it matters. Unlike the TL;DR, it can take a few paragraphs when the change has several parts.
+3. **Files Changed**: every file the commit touches, one per line, marked with Git's status letters: `A` added, `M` modified, `D` deleted, `R` renamed (old path, then new).
+4. **Background**: how things stood before this change, for someone who has never seen the project, or who has forgotten it. Say what each repository, tool, or earlier decision named below is, and how they're related. When the message compares two things, say how they differ, and whether one is based on the other. The problem itself belongs in Why.
+5. **Why**: the problem or need behind the change.
+6. **What Changed**: what each file or area now does differently, grouping small related files where that reads better.
+7. **How It Works**: the approach, the design decisions, and the alternatives that were considered and why they lost.
+8. **Testing**: exactly what was checked, by which tests or by hand, and what wasn't. Never claim a check that didn't happen.
+9. **Follow-Up**: anything left open, needing a decision, or planned next. Write `None.` if nothing is left.
+
+In a small commit, sections that would only say "nothing" can be left out, and so can the TL;DR when the Summary is already that short. Summary, Files Changed, and Why are always there, even if each is a single sentence.
+
+The **footer block** comes last, after a blank line. It holds any `BREAKING-CHANGE:` line first, then the trailers, which are `Name: value` lines such as `Co-Authored-By`, with no blank lines between them. To confirm Git reads the block, commit and run `git log -1 --format=%(trailers)`; it should list every line of the block.
+
+### Length
+
+A message is as long as it needs to be to explain the change, and no longer:
+
+- A one-line typo fix might need a few sentences in all.
+- A bug fix usually needs a few paragraphs on what went wrong, why, and how the fix prevents it.
+- A new package or a significant design change needs the full reasoning, approach, alternatives, and testing.
+
+When in doubt, explain more, but never pad: every sentence should tell the reader something true and useful.
+
+### The AI trailer
+
+Every commit made by or with an AI assistant ends with a trailer naming it, and its model when known. Never guess a model or an email address.
+
+```text
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+```
+
+```text
+Co-Authored-By: ChatGPT <noreply@openai.com>
+```
+
+- **Several assistants** get one line each, with the one that prepared the final commit first among the AI lines.
+- **Human co-authors** keep their credit too, with the address they've chosen to make public, which is often their GitHub-provided noreply address.
+- **Never publish other tool-generated lines**, such as session links, conversation IDs, or tokens. This is a public repository, and such links can point to private conversations.
+- **A commit with no AI involvement has no AI trailer.**
+
+These lines are an attribution convention; they don't promise that GitHub links them to an account.
+
+## Pull request descriptions
+
+A pull request description is an engineering handoff, not a release note. It should give a reviewer everything needed to evaluate the whole change, including the important reasoning and validation from its commits. It should also stand on its own, so it can later be handed to an AI assistant to restore the full context. It doesn't need to repeat every commit.
+
+### Gather the evidence for a pull request
+
+A pull request description covers every commit on the branch, so read the whole branch, from its first commit; this part isn't a judgment call. In a fork, use `upstream` in place of `origin`:
+
+```bash
+git fetch origin
+git log origin/main..HEAD --oneline        # the range: only this pull request's work
+git log -p --reverse origin/main..HEAD     # each commit, its message, and its own diff
+git diff --name-status origin/main...HEAD  # the list for Files Changed
+git diff origin/main...HEAD                # the net change the reviewer will see
+```
+
+**Check the range first.** It must contain only the work expected for this pull request. If `main` has moved, [rebase onto it](docs/maintaining/branches.md#rebasing-onto-main) before writing.
+
+**Read both the log and the diff.** The log shows how the work got there, including reasons, failures, and reversals. The diff shows what's left at the end. A description written from the diff alone loses the reasons, and one written from the log alone can describe something a later commit undid. The options for a hard-to-read diff are [the same as for a commit](#gather-the-evidence-first).
+
+These are vital inputs, not the only ones: also read the linked issue, the test and check results, and what was decided along the way.
+
+**When reviewing an existing pull request, use its actual commits**, not your current checkout. Get its base and head SHAs (the IDs of the latest commit on `main` and of the pull request's last commit) from GitHub. Fetch both from the base repository, the head through its `refs/pull/<number>/head` ref, and check that they match the SHAs under review. Then read the full log with patches, and the net diff, as above, using those exact SHAs.
+
+### Writing the description
+
+The repository has two pull request templates. Each explains its sections with examples where they're filled in, so a contributor can follow them without this guide.
+
+- **The short one**, `.github/pull_request_template.md`, is the default, for small changes.
+- **The detailed one**, `.github/PULL_REQUEST_TEMPLATE/detailed.md`, is for substantial changes, and for every pull request an AI assistant prepares, because it's the full handoff a later reader needs. GitHub fills it in when `template=detailed.md` is added to the address of the page that opens the pull request, after a `?`, or after an `&` if the address already has a `?`.
+
+A few rules make both work:
+
+- **It's Markdown, not a commit message.** Each ordinary prose paragraph is a single unwrapped line, and lists, code blocks, and tables keep their structure.
+- **Fill in every section that applies.** For one that doesn't, write "Not applicable" and why. For something unresolved, write "TBD", what's missing, and who will resolve it.
+- **Tick a box only when it's true.** Type, scope, and platform checkboxes just mark what applies. Acceptance, test, and safety checkboxes are different: tick one only when its condition has been met on the revision under review, and explain any left unticked as failed, not run, or not applicable.
+- **Explain what you name.** Background comes before Why, and says what each repository, tool, or earlier decision mentioned later is, and how they're related, as [in a commit message](#the-body). The writer knows all of this, which is why it's easy to leave out.
+- **Keep validation performed separate from validation still needed**, and never claim a test that didn't happen.
+- **Link issues.** "Closes #12" closes the issue when the pull request merges into `main`; "Related to #12" only links it.
+
+Opening or materially editing a pull request on the maintainer's behalf [needs approval](docs/maintaining/approval.md), like a commit.
+
+## Squash merges
+
+A squash merge joins a pull request's commits into one new commit on `main`. The maintainer chooses when to use one. That commit is the permanent record of the change, so it follows every rule in this guide.
+
+- **Never accept GitHub's suggested squash message as it stands.** It's prefilled with the pull request's title and description, which are Markdown, with emoji headings, checkboxes, and unwrapped lines. Treat them as raw material and rewrite them in this guide's commit format.
+- **Write it from the net change.** Keep everything that still matters: the problem, the final approach, the significant alternatives and why they were rejected, the risks, the final validation, any earlier failures that explain the approach, and the open work. Leave out intermediate details that no longer affect understanding, and say so when a later result superseded an earlier one. Files Changed lists the net result of the whole pull request.
+- **End the subject with the pull request number**, as in `fix(python): round halfway values in toFixed as V8 does (#12)`.
+- **Keep everyone's credit.** Check the authors and trailers in the pull request's actual range, for example with `git log --format=fuller <base-sha>..<head-sha>`. Keep one `Co-Authored-By` trailer for every material contributor, human or AI, without duplicates. Use the address each person has chosen to publish; if it's unclear, ask rather than guessing.
+- **It goes through the same approval** as any other commit message.
+
+A rebase merge needs no new message: each commit keeps the message approved when it was made. [Merging](docs/maintaining/merging.md) has the steps for both.
+
+## Commit types and scopes
+
+> **Fill this part in for the repository**, starting from the defaults below, and delete this note. Keep the section's heading, because other documents link to it.
+{% if repo_kind == "documentation" %}
+Besides the types in [The subject line](#the-subject-line), this repository uses these for its own kinds of content:
+
+| Type      | Use it for |
+|-----------|------------|
+| `notes:`  | Session notes, imported material, and research notes, added as a record. |
+
+Changes to the summaries and reference documents use `docs:`, and changes to the index alone use `chore:`. Add a type here for each kind of content that a later reader will want to find in the log, such as story decisions or outlines, with a line saying what it's for.
+
+Scopes name the folder under `content/` a commit is about, such as `notes(session-notes): add the December 17 notes`, and are optional. A change to the repository's own documentation can use `docs` as its scope.
+{% else %}
+| Scope        | The part of the repository |
+|--------------|----------------------------|
+| `docs`       | The documentation, under `docs/`. |
+{% if 'python' in languages %}| `python`     | The Python project, under `python/`. |
+{% endif %}{% if 'typescript' in languages %}| `typescript` | The TypeScript project, under `typescript/`. |
+{% endif %}{% if 'csharp' in languages %}| `csharp`     | The C# solution, under `csharp/`. |
+{% endif %}{% if 'powershell' in languages %}| `powershell` | The PowerShell scripts and modules, under `powershell/`. |
+{% endif %}| `tools`      | The repository's development tools, under `tools/`. |
+
+Add any narrower scopes the repository needs. For example: `fix(python): round halfway values in toFixed as V8 does`. A change that spans several parts leaves the scope out, and changes to the workflows use the `ci` type with no scope.
+{% endif %}
+## Examples
+
+These run from worst to best. The first three are common, and all fall short in different ways. The last two are both good: one substantial and one small, because good doesn't mean long. All of them are about the same hypothetical project: a chart library with a Python and a TypeScript package that must label numbers exactly alike. Its names, files, commands, test counts, and results illustrate the structure of a message, not any real repository's API or history.
+
+---
+
+### Bad example 1: the one-liner
+
+This tells a future reader almost nothing:
+
+```text
+Fix rounding
+```
+
+---
+
+### Bad example 2: restating the diff
+
+This is longer, but it only repeats what the diff already shows, with no why and no how:
+
+```text
+fix(python): fix toFixed
+
+Changed to_fixed in number_format.py. Added tests.
+```
+
+---
+
+### Bad example 3: all the sections, but too thin
+
+This is the easiest trap, because it looks like a proper message: it has every section, it's accurate, and it even mentions an alternative. But each section gets only a sentence or two, so a reader still can't tell what was actually wrong, which charts it affected, how the fix works, or what could still differ:
+
+```text
+fix(python): round halfway values in toFixed as V8 does
+
+TL;DR
+-----
+
+Fixes toFixed.
+
+Summary
+-------
+
+Makes the Python package's toFixed round the same way as the
+TypeScript package for values exactly halfway between two results.
+
+Files Changed
+-------------
+
+M  python/src/example_charts/number_format.py
+M  cases/to-fixed-cases.json
+A  python/tests/test_number_format_to_fixed.py
+M  CHANGELOG.md
+
+Background
+----------
+
+The Python and TypeScript packages should give the same labels.
+
+Why
+---
+
+Python rounded some halfway values differently from JavaScript, so a
+few labels came out different.
+
+What Changed
+------------
+
+- number_format.py has a new to_fixed function.
+- to-fixed-cases.json has new cases.
+- test_number_format_to_fixed.py tests it.
+
+How It Works
+------------
+
+It uses the decimal module instead of string formatting. Using
+round() was considered but gives the same wrong answer.
+
+Testing
+-------
+
+All tests and checks pass.
+
+Follow-Up
+---------
+
+None.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+```
+
+---
+
+### Good example: a substantial change
+
+This is the standard to aim for when a change can affect what people's charts look like. Each section is developed enough that a reader understands the problem, the design, the risks, and exactly what was and wasn't tested, without any other context:
+
+```text
+fix(python): round halfway values in toFixed as V8 does
+
+TL;DR
+-----
+
+Python charts now round numbers exactly halfway between two results up,
+as JavaScript does, so 2.5 is labeled "3" and not "2". Some labels in
+existing charts will change.
+
+Summary
+-------
+
+Number.prototype.toFixed in the Python package now rounds a value that
+lies exactly halfway between two results upward, as JavaScript does,
+instead of to the nearest even digit, as Python's string formatting
+does. Labels such as (2.5).toFixed(0) and (0.125).toFixed(2) now read
+"3" and "0.13", matching the TypeScript package and every browser,
+where they used to read "2" and "0.12".
+
+Files Changed
+-------------
+
+M  python/src/example_charts/number_format.py
+M  cases/to-fixed-cases.json
+A  python/tests/test_number_format_to_fixed.py
+M  CHANGELOG.md
+
+Background
+----------
+
+This library draws charts from a template, and has two packages, one
+in TypeScript and one in Python. Neither is built on the other, but
+both must draw the same chart from the same template. The shared cases
+in cases/ are inputs with their expected results, and both packages'
+tests run them.
+
+toFixed is the JavaScript function that writes a number with a set
+number of digits. The TypeScript package calls the real one. Python
+has none, so the Python package has its own version, to_fixed.
+
+Why
+---
+
+Charts format almost every number they show with toFixed: axis
+ticks, percentages, values printed above bars. The Python package
+implemented it with Python's own formatting, f"{value:.{digits}f}",
+which rounds an exact tie to the even neighbor ("banker's rounding").
+The ECMAScript specification says something different: of the two
+candidates, pick the larger one. The two rules agree on every value
+except exact ties, which is why the existing cases never caught it.
+Values like 0.1 are never exact ties, because they can't be stored
+exactly, but values with few binary digits, such as 2.5, 0.125, or
+any whole number of quarters, are, and they are exactly the round
+numbers charts tend to use.
+
+A user found it with a pie chart whose slices were 12.5% each: the
+TypeScript package labeled them "13%" and the Python package "12%",
+for the same template.
+
+What Changed
+------------
+
+python/src/example_charts/number_format.py
+
+- to_fixed no longer calls Python's formatting. It converts the double
+  to its exact decimal value with decimal.Decimal, which is exact for
+  every double, and rounds that with ROUND_HALF_UP on the magnitude,
+  then puts the sign back. That is the specification's rule: the
+  magnitude is rounded, so (-2.5).toFixed(0) is "-3", not "-2".
+- The docstring states the rule, the trap (Python's formatting looks
+  right and is wrong only on exact ties), and why ties are common in
+  charts.
+
+cases/to-fixed-cases.json
+
+- Adds 24 cases: positive and negative exact ties at 0 to 4 digits,
+  near-ties on both sides (0.125 plus and minus one unit in the last
+  place), and the 12.5% label from the report. Their expected results
+  were produced by running the same calls in Node.js, whose toFixed
+  follows the specification, not worked out by hand.
+
+python/tests/test_number_format_to_fixed.py
+
+- Unit tests for the tie rule and the sign rule, each naming the wrong
+  result it catches ("2" for 2.5, "-2" for -2.5).
+
+CHANGELOG.md
+
+- An Unreleased entry under Fixed, saying that toFixed labels on exact
+  halfway values now round the way browsers do in the Python package.
+
+How It Works
+------------
+
+decimal.Decimal(value) gives the exact value of the double, with no
+rounding of its own, so the only rounding left is the one the
+specification describes. Two alternatives were turned down. Python's
+round() has the same tie-to-even rule, so it fails the same cases.
+Adding a tiny amount before formatting, a common trick, fixes the ties
+but moves values that are just below a tie past it, which the new
+near-tie cases catch.
+
+The TypeScript package needs no change: it calls the engine's own
+toFixed, which already follows the specification.
+
+Testing
+-------
+
+- uv run --locked pytest in python/: all tests pass, including the 24
+  new cases and 6 new unit tests. Before the fix, 11 of the new cases
+  and 4 of the unit tests failed, each with the even-rounded result.
+- npm run check in typescript/: passes; the TypeScript package is
+  unchanged, and its tests already cover exact ties.
+- Ruff and mypy pass in python/.
+- The pie chart from the report is labeled identically by both
+  packages.
+- Not checked: toFixed with more than 20 digits, which the
+  specification refuses and both packages already reject.
+
+Follow-Up
+---------
+
+- This changes the output of the Python package, so the next release
+  is a minor release, 0.2.0, and the changelog entry must say which
+  labels change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+```
+
+---
+
+### Good example: a small change
+
+A small change still explains why, just briefly. Sections that would only say "nothing" are left out, and the Summary is short enough to need no TL;DR:
+
+```text
+docs(python): say which Python versions the package supports
+
+Summary
+-------
+
+Adds the supported Python versions to the Python package's README, so
+a user can tell before installing whether it will run for them.
+
+Files Changed
+-------------
+
+M  python/README.md
+
+Why
+---
+
+The minimum version was stated only in pyproject.toml, so the first a
+user on Python 3.11 heard of it was pip refusing to install. Stating it
+where people look first saves them the attempt, and says which versions
+CI tests, which pyproject.toml can't.
+
+Testing
+-------
+
+Checked the wording against requires-python in python/pyproject.toml
+and the Python versions in the CI matrix. No code changed. The required
+checks must still pass before the pull request is merged.
+
+Co-Authored-By: ChatGPT <noreply@openai.com>
+```
+
+---
+
+## Checklist before showing a draft
+
+1. Does it explain why and how, not just what?
+2. Does the subject use one of the allowed forms, with `!` for a breaking change and `(#number)` for a squash? Is it lowercase and imperative after the type, 72 characters or fewer, and followed by a blank line?
+3. If it breaks documented behavior, does it have both the `!` and a `BREAKING-CHANGE:` line, spelled with a hyphen, in the footer block?
+4. Does Files Changed list every file?
+5. Could someone understand the change from the message alone?
+6. Does the TL;DR make sense to a person who reads nothing else?
+7. Does Background explain every repository, tool, and earlier decision the message names, and how they're related?
+8. Did every check listed under Testing actually happen?
+9. Is the body wrapped at about 80 columns, with no paths or commands broken?
+10. Does the footer block hold the AI trailer if an AI was involved, every human co-author, no session links or private data, and no blank lines inside it?
+11. For a squash, does it keep everything that still matters from the pull request and its commits, and everyone's credit?
+12. Is it going to the right place: a feature branch, reaching `main` only through a pull request?
+13. Have the author, committer, and every trailer been checked for private email addresses?
+14. Has the maintainer approved this exact text and the action it's for?

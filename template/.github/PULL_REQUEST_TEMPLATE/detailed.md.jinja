@@ -3,7 +3,7 @@ This is the detailed template, for substantial changes and for every pull reques
 
 The description is a handoff to someone who hasn't seen your work: a reviewer now, or an AI assistant months from now. From it alone, they should understand what changed, why, how it works, and what still needs checking.
 
-Before writing, read the whole branch: `git log -p --reverse origin/main..HEAD` and `git diff origin/main...HEAD`, after `git fetch origin` (`upstream` in a fork). The commit message guide's "Gather the evidence for a pull request" says more.
+Before writing, read the whole branch: `git log -p --reverse origin/main..HEAD` and `git diff origin/main...HEAD`, after `git fetch origin` (`upstream` in a fork). COMMIT_MESSAGE_GUIDE_AI.md's "Gather the evidence for a pull request" says more.
 
 These rules apply to every section:
 - Write each paragraph as one long line, never wrapped. Lists, code blocks, and tables keep their structure.
@@ -182,7 +182,7 @@ Which exact code you tested, so a reviewer knows your results apply to what they
 - **Tested commit or combined tree SHA:**
 - **CI run link(s), if any:**
 
-**Checks** (tick only after the command actually ran and passed on the revision identified above; leave a part's checks unticked, and say so, if the change doesn't affect it; during the approved setup phase, name each check that can't run yet and say why; CONTRIBUTING.md, "Running the checks", has the exact commands):
+**Checks** (tick only after the command actually ran and passed on the revision identified above; leave a part's checks unticked, and say so, if the change doesn't affect it; during the approved setup phase, name each check that can't run yet and say why; CONTRIBUTING_AI.md, "Running the checks", has the exact commands):
 
 - [ ] `all checks` passed in CI
 - [ ] Markdown: `tools/markdown/check_markdown.py` passes, so every tracked Markdown file is unwrapped, has no trailing spaces, and has no broken relative link
@@ -231,7 +231,7 @@ Example:
 
 - [ ] Every outgoing commit's file changes (including content added and later removed), author, committer, message, and trailers, and this description and its attachments, were checked for secrets, private data, personal email addresses, and private paths.
 - [ ] No new runtime dependency, network access, or file access, or it's documented and the maintainer has approved it.
-- [ ] No new development dependency, or each one is named with its reason and license, meets the license rules in CONTRIBUTING.md, and its lockfile change was approved.
+- [ ] No new development dependency, or each one is named with its reason and license, meets the license rules in CONTRIBUTING_AI.md, and its lockfile change was approved.
 - [ ] The change keeps every promise in SECURITY.md, and comes with tests showing that misuse is refused where it adds a way to reach something. If it can't affect them, leave this unticked and say so.
 - [ ] Workflows keep actions pinned to commit SHAs and permissions read-only unless a job needs more. If no workflow changed, leave this unticked and say so.
 
@@ -245,7 +245,7 @@ Example:
 
 ## ✍️ Author Checklist
 
-<!-- Tick each item once you've done it for the revision under review; explain anything left unticked. CONTRIBUTING.md, "Working through a change", says why each matters. -->
+<!-- Tick each item once you've done it for the revision under review; explain anything left unticked. CONTRIBUTING_AI.md, "Working through a change", says why each matters. -->
 
 - [ ] I read my own diff from top to bottom once, fixed what I found, and then went through this checklist.
 {%- if repo_kind == 'documentation' %}

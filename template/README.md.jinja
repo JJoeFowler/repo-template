@@ -12,7 +12,7 @@ This repository is written mainly for the AI assistants the maintainer works wit
 2. **The latest adopted decision wins.** Ideas get revised and replaced, so when two files disagree about a decision the maintainer adopted, the later adoption wins unless it says otherwise. A suggestion stays a suggestion until it's adopted, however recent it is. When you find a contradiction, point it out rather than quietly picking a side. Dated files sort chronologically.
 3. **Decided and suggested are different.** Notes label each item `{{ maintainer_label }}` (the maintainer's idea or decision) or with an assistant's name, such as `CLAUDE` or `GPT` (a suggestion not yet adopted). Never treat a suggestion as settled.
 4. **Every change needs evidence in the repository.** A session's decisions are written down in `content/session-notes/` first; then the summaries are updated from the note, in the same commit, citing it.
-5. **Before committing anything, read the [commit message guide](COMMIT_MESSAGE_GUIDE.md)** and [AGENTS.md](AGENTS.md). Every commit that adds, removes, renames, or changes what a file is about updates this index in the same commit.
+5. **Before committing anything, read the [commit message guide for AI assistants](COMMIT_MESSAGE_GUIDE_AI.md)** and [AGENTS.md](AGENTS.md). Every commit that adds, removes, renames, or changes what a file is about updates this index in the same commit.
 6. **Markdown is one line per paragraph**, and lines that must stay separate end with a backslash. CI checks every Markdown file with unwrap-markdown; [Content style](docs/style/content.md) has the rules.
 
 ## Naming convention
@@ -39,7 +39,7 @@ Other files use short lowercase names with dashes.
 | [docs/maintaining/](docs/maintaining/) | How changes are approved, merged, and tagged, and how the repository is looked after. |
 | `tools/` | The repository's own development tools, used by CI. |
 
-The governance files are at the root: [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), the [commit message guide](COMMIT_MESSAGE_GUIDE.md), [STYLE.md](STYLE.md), [SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md), the [Code of Conduct](CODE_OF_CONDUCT.md), and the [changelog](CHANGELOG.md).
+The governance files are at the root: the contributing guides for [people](CONTRIBUTING.md) and for [AI assistants](CONTRIBUTING_AI.md), the commit message guides for [people](COMMIT_MESSAGE_GUIDE.md) and for [AI assistants](COMMIT_MESSAGE_GUIDE_AI.md), [AGENTS.md](AGENTS.md), [STYLE.md](STYLE.md), [SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md), the [Code of Conduct](CODE_OF_CONDUCT.md), and the [changelog](CHANGELOG.md).
 
 For the maintainer: [merging a pull request](docs/maintaining/merging.md), [marking a milestone](docs/maintaining/releasing.md), and [looking after the repository](docs/maintaining/repository.md).
 

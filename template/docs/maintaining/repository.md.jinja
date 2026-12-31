@@ -1,6 +1,10 @@
-# Looking after the repository
+# Looking after the repository (for maintainers only)
 
-This page is for the maintainer, and for anyone changing the repository's protection, its automated checks, or its template version. It explains how the protection works, what each check does, how a new repository is set up, and how template updates arrive. Contributors need only [One required check](#one-required-check), when a pull request's checks seem stuck.
+> [!CAUTION]
+>
+> **FOR MAINTAINERS ONLY.** That means the maintainer and the AI assistants working for him. If you're contributing, you need only [One required check](#one-required-check), when a pull request's checks seem stuck.
+
+This page explains how the protection works, what each check does, how a new repository is set up, how a language is added, and how template updates arrive.
 
 ## Contents
 
@@ -9,6 +13,7 @@ This page is for the maintainer, and for anyone changing the repository's protec
 - [CI jobs](#ci-jobs)
 - [Supply-chain rules for the workflows](#supply-chain-rules-for-the-workflows)
 - [Setting up a new repository](#setting-up-a-new-repository)
+- [Adding a language](#adding-a-language)
 - [Updating from the template](#updating-from-the-template)
 
 ## Repository protection
@@ -92,6 +97,34 @@ Every new repository starts from the maintainer's repository template, generated
 
 The setup phase ends when the first content, with its locked environment where it has one, has passed all of its checks in CI. Until then, each change is approved explicitly, and any check that can't run yet is reported as unavailable, with the reason. Never create a meaningless test just to make an empty repository look healthy.
 
+## Adding a language
+
+Only the languages a repository uses have a folder, a style guide, CI jobs, and, for C#, its settings and tools; the others aren't there. {% set all_languages = ["python", "typescript", "csharp", "powershell"] %}{% set missing = all_languages | reject('in', languages) | list %}{% if not missing %}This repository already has all four: Python, TypeScript, C#, and PowerShell.{% else %}To add one, update from the template with a new answer that lists **every** language the repository should have, the ones it has now and the new one, at the template release it's already on, so nothing else changes in the same update. The release is the `_commit` value in `.copier-answers.yml`, written below as `<current-tag>`. Do it on a branch from a clean checkout, then review and commit the result like any other change.
+
+{% if languages %}This repository has {% for language in languages %}`{{ language }}`{{ ', ' if not loop.last and languages | length > 2 }}{{ ' and ' if loop.revindex == 2 and languages | length == 2 }}{{ 'and ' if loop.revindex == 2 and languages | length > 2 }}{% endfor %}. To add `{{ missing[0] }}`, for example{% else %}This repository has no languages yet. To add `{{ missing[0] }}`, for example{% endif %}, in Bash:
+
+```bash
+uvx copier@9.19.1 update --defaults --vcs-ref <current-tag> --data 'languages={{ (languages + missing[:1]) | tojson }}'
+```
+
+PowerShell passes the quotes differently, so there, or anywhere quoting gets awkward, put the answer in a file instead. Create `.local/new-languages.yml`, in the ignored `.local/` folder so the checkout stays clean, holding this one line:
+
+```yaml
+languages: {{ (languages + missing[:1]) | tojson }}
+```
+
+Then run:
+
+```bash
+uvx copier@9.19.1 update --defaults --vcs-ref <current-tag> --data-file .local/new-languages.yml
+```
+
+The languages are `python`, `typescript`, `csharp`, and `powershell`. The update adds the new language's folder, guide, and CI job, and records the answer in `.copier-answers.yml`, so later updates keep it; check that file's `languages` before committing. Adding a language needs the maintainer's approval, like any change to the repository's structure.{% endif %}
+
+**Languages can only be added, never removed, and the kind and the license never change.** CI enforces this: it compares the answers in `.copier-answers.yml` with the ones on `main`, and fails if a language is gone, if the kind or the license changed, or if a language's whole project was deleted. An update with a language left out of the answer would otherwise delete its CI job while its code stayed, untested.
+
+If a repository really must drop a language, change its kind, or change its license, that's a migration to plan with the maintainer, never an ordinary update, and changing a license never takes back rights already granted.
+
 ## Updating from the template
 
 When the template improves, the maintainer brings the change into each repository that wants it with `copier update`. It compares the template version recorded in `.copier-answers.yml` with the new one and merges the difference into this repository's files, trying to keep the local changes made since, such as the filled-in "This repository" sections. Where it can't, it leaves a conflict to resolve by hand.
@@ -124,7 +157,7 @@ git diff
 
 **Three answers can't be taken back:**
 
-- **Languages can only be added**, as CONTRIBUTING.md's [Adding a language](../../CONTRIBUTING.md#adding-a-language) describes.
+- **Languages can only be added**, as [Adding a language](#adding-a-language) describes.
 - **The kind**, code or documentation, is fixed.
 - **So is the license.**
 

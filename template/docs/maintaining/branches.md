@@ -1,6 +1,10 @@
-# Branches
+# Branches (mostly for maintainers)
 
-This page follows a change from a new branch to `main`: how to start a branch, how to keep it up to date by rebasing, and how old branches are kept or archived. It's for anyone working in the repository or in a fork of it. For a small fix, [CONTRIBUTING.md](../../CONTRIBUTING.md) is enough.
+> [!CAUTION]
+>
+> **MOSTLY FOR MAINTAINERS.** That means the maintainer and the AI assistants working for him. If you're contributing, you need only [Rebasing onto `main`](#rebasing-onto-main), and only when `main` has moved while you worked.
+
+This page follows a change from a new branch to `main`: how to start a branch, how to keep it up to date by rebasing, and how old branches are kept or archived.
 
 Placeholders in angle brackets, such as `<number>`, stand for real values; they're never typed literally.
 
@@ -24,10 +28,10 @@ Nobody commits directly to `main`. The one exception is the setup commit of a ne
 ## The workflow
 
 1. **Start a feature branch from the latest `main`.** Name it with the commit type, a slash, and a short lowercase description with dashes, such as `feat/python-package`, `fix/tofixed-halfway-rounding`, or `docs/contributing-guide`. Don't reuse a branch after it has been merged; start a new one.
-2. **Commit on the feature branch.** Make each commit one logical step with its own full message, as the [commit message guide](../../COMMIT_MESSAGE_GUIDE.md) describes, because the commits are what lands on `main`. Work done in the repository on the maintainer's behalf is [approved](approval.md) commit by commit.
+2. **Commit on the feature branch.** Make each commit one logical step with its own full message, as the [commit message guide](../../COMMIT_MESSAGE_GUIDE_AI.md) describes, because the commits are what lands on `main`. Work done in the repository on the maintainer's behalf is [approved](approval.md) commit by commit.
 3. **Rebase onto `main`, then open a pull request into `main`**, as [Rebasing onto `main`](#rebasing-onto-main) shows. The maintainer reviews it and chooses how it's merged:
    - A **rebase merge** is the normal method. GitHub replays the branch's commits onto `main` one by one, so each commit, with its approved message, becomes part of `main`'s history, and no merge commit is added. Every commit on the branch must therefore already meet the commit message guide.
-   - A **squash merge** is used only when the maintainer chooses it, for a branch of rough, work-in-progress commits that aren't worth keeping one by one. They become one commit on `main`, with a new message written for it (see [Squash merges](../../COMMIT_MESSAGE_GUIDE.md#squash-merges)).
+   - A **squash merge** is used only when the maintainer chooses it, for a branch of rough, work-in-progress commits that aren't worth keeping one by one. They become one commit on `main`, with a new message written for it (see [Squash merges](../../COMMIT_MESSAGE_GUIDE_AI.md#squash-merges)).
 4. **Release, when the maintainer decides**, by tagging a commit on `main` (see [Releasing](releasing.md)).
 
 ## Branches are never deleted

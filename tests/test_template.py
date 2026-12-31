@@ -397,10 +397,10 @@ def test_long_guides_list_all_their_sections(
         if listed_sections != sections[position + 1 :]:
             problems.append(f"{guide.name}: lists {listed_sections}")
 
-    # Assert: no problems. The guide everyone reads first is among those compared, so
-    # the search can't have passed by finding nothing.
+    # Assert: no problems. The two full guides are among those compared, so the search
+    # can't have passed by finding nothing.
     assert problems == []
-    assert "COMMIT_MESSAGE_GUIDE.md" in guides_with_a_list
+    assert {"COMMIT_MESSAGE_GUIDE_AI.md", "CONTRIBUTING_AI.md"} <= guides_with_a_list
 
 
 # Both kinds, because each renders different documents.
@@ -611,7 +611,7 @@ def test_update_with_a_new_language_adds_its_files(
 ) -> None:
     """Choosing another language later brings everything that language needs.
 
-    CONTRIBUTING.md's "Adding a language" tells a repository to update with a new
+    repository.md's "Adding a language" tells a repository to update with a new
     languages answer; the update must add the language's folder, guide, settings, and
     CI job, keep the languages it had, and record the new answer for later updates.
     """
@@ -625,7 +625,7 @@ def test_update_with_a_new_language_adds_its_files(
     )
 
     # Act: update to the same release with C# added to the languages answer, as the
-    # command in CONTRIBUTING.md does.
+    # command in repository.md does.
     run_update(
         repository,
         data={"languages": ["python", "typescript", "csharp"]},
@@ -1277,19 +1277,19 @@ def fenced_blocks(markdown_text: str, language: str) -> list[str]:
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown_text, re.M | re.S)
 
 
-# The two ways CONTRIBUTING.md documents, since either example can go wrong alone.
+# The two ways the guide documents, since either example can go wrong alone.
 @pytest.mark.parametrize("option", ["--data", "--data-file"])
 def test_documented_commands_for_adding_a_language_work_as_written(
     template_copy: Path, tmp_path: Path, option: str
 ) -> None:
-    """The commands CONTRIBUTING.md gives for adding a language keep the others.
+    """The commands repository.md gives for adding a language keep the others.
 
     The commands are read out of the generated document and run through Copier's
     command line, so an example that lists the wrong languages, as one once did,
     fails here: it would have dropped a language the repository already had.
     """
     # Arrange: a Python and TypeScript repository, and the command and answer file
-    # its CONTRIBUTING.md documents for this option.
+    # its guide to looking after the repository documents for this option.
     repository = generate(
         template_copy,
         tmp_path / "code",
@@ -1297,10 +1297,10 @@ def test_documented_commands_for_adding_a_language_work_as_written(
     )
     base_revision = head_revision(repository)
 
-    contributing = (repository / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    guide = (repository / "docs/maintaining/repository.md").read_text(encoding="utf-8")
     commands = [
         block.strip()
-        for block in fenced_blocks(contributing, "bash")
+        for block in fenced_blocks(guide, "bash")
         if "copier" in block and f"{option} " in block
     ]
     assert len(commands) == 1, commands
@@ -1310,7 +1310,7 @@ def test_documented_commands_for_adding_a_language_work_as_written(
     if option == "--data-file":
         answer_files = [
             block
-            for block in fenced_blocks(contributing, "yaml")
+            for block in fenced_blocks(guide, "yaml")
             if block.startswith("languages:")
         ]
         assert len(answer_files) == 1, answer_files

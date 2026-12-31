@@ -1,6 +1,10 @@
-# Setting up this repository on GitHub
+# Setting up this repository on GitHub (for maintainers only)
 
-This page is for the repository's maintainer. It turns on the protection and security settings that live on GitHub rather than in the repository's files. **Contributors never need it.** You need it at three moments:
+> [!CAUTION]
+>
+> **FOR MAINTAINERS ONLY.** That means the maintainer and the AI assistants working for him. If you're contributing, you don't need this page.
+
+This page turns on the protection and security settings that live on GitHub rather than in the repository's files. You need it at three moments:
 
 - **Once, right after creating the repository**, when the setup commit is on `main` and its `all checks` job has passed. Don't begin normal work until the protection has been verified.
 - **Whenever the files in `.github/settings/` change**, whether you changed them or a template update did.
