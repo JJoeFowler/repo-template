@@ -91,9 +91,12 @@ from typing import Final, override
 
 import yaml
 
+# The choices of the template's questions. Each language's name is also the name of its
+# folder, its CI job, and its line in the step's outputs, which come in this order.
 ALL_LANGUAGES: Final = ("python", "typescript", "csharp", "powershell")
 KINDS: Final = ("code", "documentation")
 LICENSES: Final = ("mit", "content-reserved")
+
 ANSWERS_FILE: Final = ".copier-answers.yml"
 LICENSE_FILE: Final = "LICENSE"
 
@@ -129,6 +132,8 @@ RESERVED_SCOPE_SENTENCES: Final = (
 
 # The files a language folder may hold before its project exists.
 PLACEHOLDER_FILE_NAMES: Final = frozenset({"README.md", ".gitkeep"})
+
+# The manifest and lockfile of the repository tools, which every repository has.
 TOOLS_PROJECT_FILES: Final = ("tools/pyproject.toml", "tools/uv.lock")
 
 # A solution file name that is safe on every system and can't be read as an option.
@@ -142,20 +147,37 @@ ALL_ZEROS: Final = re.compile(r"(?:0{40}|0{64})\Z")
 
 # "git rev-list --parents" prints a merge commit as itself and its two parents.
 MERGE_COMMIT_LINE_WORDS: Final = 3
+
+# The exit statuses for the two kinds of failure, which the module docstring explains.
 EXIT_CONTRACT_BROKEN: Final = 1
 EXIT_CANNOT_RUN: Final = 2
 
 
 class AnswersError(Exception):
-    """The answers file can't be read as the template's answers."""
+    """The answers file can't be read as the template's answers.
+
+    ``parse_answers`` raises it for one text, with a message that only says why, such as
+    "it isn't valid YAML". It can't name the file or the commit, because it's given just
+    the text. ``last_usable_answers`` raises it when the history has answers files but
+    none that can be used, and its message names the file.
+    """
 
 
 class CannotRunError(Exception):
-    """The script can't do its checks; the message says why."""
+    """The script can't do its checks; the message says why.
+
+    ``main`` prints the message and ends with status 2, so that a problem with the
+    checkout or the workflow isn't blamed on the change.
+    """
 
 
 class RevisionReadError(CannotRunError):
-    """A file exists at a revision, but Git couldn't read it."""
+    """Git couldn't look up or read a file at a revision.
+
+    It's an error of its own so that it's never mistaken for a file that is missing or
+    damaged there. Those two have a meaning for the comparison with the base; this one
+    says nothing about the repository.
+    """
 
 
 @dataclass(frozen=True)
@@ -243,6 +265,15 @@ class UniqueKeyLoader(yaml.SafeLoader):
 def parse_answers(answers_text: str) -> Answers:
     """Read the kind, license, and languages from an answers file's text.
 
+    They are the values of the keys ``repo_kind``, ``license``, and ``languages``, which
+    are all required; other keys are ignored. The kind and the license must each be one
+    of the template's choices. The languages must be a list drawn from
+    ``ALL_LANGUAGES``, without repeats; it may be empty, and keeps the file's order. A
+    ``content-reserved`` license is only allowed with the kind ``documentation``.
+
+    Anything else raises an error, for the first problem found. It's never read as "no
+    languages", since CI would then skip every language job and pass.
+
     Args:
         answers_text: The contents of ``.copier-answers.yml``.
 
@@ -305,12 +336,21 @@ def parse_answers(answers_text: str) -> Answers:
 def workflow_mismatch_errors(answers: Answers, workflow: Answers) -> list[str]:
     """Compare the recorded answers with the ones the workflow was rendered from.
 
+    The workflow has a job for each language it was rendered with. When only one of the
+    two files was updated, a language can be left without a job. This check names that
+    cause, an update applied halfway. ``decide`` would at most report the files in the
+    language's folder. No base commit is needed to see this, so it's checked on every
+    run whose answers can be read.
+
+    The kind, the license, and the languages are compared in that order. The order of
+    the languages themselves doesn't matter.
+
     Args:
         answers: The answers in ``.copier-answers.yml``.
         workflow: The answers the workflow passed on the command line.
 
     Returns:
-        One error per answer that differs; languages are compared as sets.
+        One error per answer that differs, each with both values and what to do.
 
     """
     errors: list[str] = []
@@ -400,6 +440,15 @@ def transition_errors(
 ) -> list[str]:
     """Check that the change from the base revision is one an update may make.
 
+    An update may add languages and nothing else; the module docstring, under "The
+    transition", has the rules. They need the base because the result can look fine by
+    itself: a repository that dropped an empty language looks like one that never had
+    it, and one whose project was deleted looks like one that has no project yet.
+
+    Every rule is checked, so one run shows every problem. A language that was removed
+    together with its project gives an error for each. A folder with only its
+    placeholders holds no project, before or after.
+
     Args:
         base_answers: The answers at the base revision.
         answers: The answers now.
@@ -457,6 +506,20 @@ def missing_project_files(
     language: str, language_files: Sequence[str]
 ) -> tuple[list[str], str]:
     """Find what a language's project lacks, once its folder holds real files.
+
+    The module docstring, under "What a complete project needs", lists the required
+    files for each language. They are looked for by name only, with the exact letter
+    case; their contents aren't read. A C# solution counts only directly in ``csharp/``,
+    while its ``packages.lock.json`` may be at any depth. Several solutions are a
+    problem because every ``dotnet`` command is given one, and the code in the others
+    would go unchecked. The solution's name must start with a letter, a digit, or an
+    underscore, and may go on with those, dots, and hyphens. It's passed to ``dotnet``
+    and written to the step's outputs: one that starts with a hyphen would be read as an
+    option, and one with a line break would corrupt the outputs.
+
+    The caller has to know that the folder holds more than its placeholders, which
+    ``project_files`` tells. For a folder with only a README, everything would be
+    reported as missing.
 
     Args:
         language: One of ``ALL_LANGUAGES``.
@@ -529,13 +592,18 @@ def missing_project_files(
 def is_shared(path: str) -> bool:
     """Say whether a changed file could affect every language's checks.
 
+    A file outside the language folders counts as shared unless it's Markdown, because
+    the script can't know which language reads it. A file in a language's folder matters
+    only to that language, and Markdown outside those folders to none: the layout rule
+    in the module docstring, under "Which jobs run", says a project never reads either.
+
     Args:
         path: A changed path relative to the repository root.
 
     Returns:
-        True for a file outside every language folder that isn't Markdown, such as
-        shared test data, ``.gitattributes``, or a file in ``docs/`` or ``content/``
-        that code might read.
+        True for a file outside every folder in ``ALL_LANGUAGES`` whose name doesn't end
+        in ``.md`` in any letter case, such as shared test data, ``.gitattributes``, or
+        a data file in ``docs/`` or ``content/``.
 
     """
     posix_path = PurePosixPath(path)
@@ -552,6 +620,27 @@ def decide(
     changed_files: Sequence[str] | None,
 ) -> Decision:
     """Check the layout against the answers, and decide which language jobs run.
+
+    The module docstring has the rules and their reasons, under "The layout" and "Which
+    jobs run". Two of the layout's rules aren't checked here, because they need the
+    contents of ``LICENSE`` and the answers file: ``license_errors`` and
+    ``parse_answers`` check those.
+
+    First come the files of the tools' project and ``content/`` in a code repository.
+    Then each language in ``ALL_LANGUAGES`` is looked at in turn:
+
+    - one the repository doesn't have gives an error if its folder holds any file, even
+      a placeholder;
+    - one whose folder is empty or holds only placeholders has no project yet, so its
+      job doesn't run, and that's no error;
+    - one whose project is incomplete gives an error, and its job doesn't run; and
+    - one with a complete project runs if ``changed_files`` is None, or holds a file in
+      its folder or a shared one, as ``is_shared`` says.
+
+    An empty list of changes is different from None: it means that nothing changed, so
+    no language runs. An error doesn't stop the rest, so one run shows every problem,
+    and the caller must fail when there are any: a job that doesn't run would otherwise
+    pass as skipped.
 
     Args:
         tracked_files: Every tracked path, relative to the repository root.
@@ -636,6 +725,11 @@ def license_errors(answers: Answers, license_text: str | None) -> list[str]:
     formats the template writes; it's a consistency check, not a reading of the terms,
     which the maintainer still reviews on adoption and on any change.
 
+    The MIT License's text is compared whole, and the reservation by the two sentences
+    in ``RESERVED_SCOPE_SENTENCES``, both without regard to case or line wrapping. Under
+    ``mit``, either sentence is already an error; under ``content-reserved``, both must
+    be there. A file can break both rules, and then gives two errors.
+
     Args:
         answers: The answers now.
         license_text: The contents of ``LICENSE``, or None when it isn't tracked.
@@ -695,13 +789,16 @@ def run_git(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a Git command and capture its output, without raising if Git fails.
 
+    For some commands a failure is an answer, such as a commit that isn't in the
+    checkout, so each caller looks at the exit status and decides what it means.
+
     Args:
         repository_root: The repository's top-level folder.
         *arguments: The Git subcommand and its arguments, as a fixed list, never a
             shell string, so nothing in a path can be run as a command.
 
     Returns:
-        The finished process.
+        The finished process, with what it printed as bytes, not yet decoded.
 
     Raises:
         FileNotFoundError: If Git isn't installed.
@@ -720,15 +817,20 @@ def run_git(
 def git_paths(repository_root: Path, *arguments: str) -> list[str]:
     """Run a Git command that prints NUL-separated paths, and return them.
 
+    The command must include ``-z``. Without it, Git separates paths with line breaks
+    and puts a name with unusual characters in quotes, which would then not match the
+    real file.
+
     Args:
         repository_root: The repository's top-level folder.
-        *arguments: The Git subcommand and its arguments.
+        *arguments: The Git subcommand and its arguments, ``-z`` among them.
 
     Returns:
-        The paths, relative to the repository root.
+        The paths, relative to the repository root, in Git's order.
 
     Raises:
         subprocess.CalledProcessError: If Git fails.
+        UnicodeDecodeError: If a path isn't UTF-8.
 
     """
     completed_process = run_git(repository_root, *arguments)
@@ -741,6 +843,10 @@ def git_paths(repository_root: Path, *arguments: str) -> list[str]:
 def file_at_revision(repository_root: Path, revision: str, path: str) -> str | None:
     """Read a file's text as it was at a revision.
 
+    It asks for the file's name in the revision's tree first, and reads the contents
+    only if the name is there. ``git show`` alone fails in the same way for a file that
+    never existed and for one it can't read, and the callers must tell those apart.
+
     Args:
         repository_root: The repository's top-level folder.
         revision: A commit.
@@ -750,8 +856,9 @@ def file_at_revision(repository_root: Path, revision: str, path: str) -> str | N
         The text, or None when the revision's tree has no such file.
 
     Raises:
-        RevisionReadError: If the tree has the file but Git can't read it, so its
-            absence can't be assumed.
+        RevisionReadError: If Git can't list the tree, or the tree has the file but Git
+            can't read it, so its absence can't be assumed.
+        UnicodeDecodeError: If the file isn't UTF-8.
 
     """
     listing = run_git(repository_root, "ls-tree", "--name-only", revision, "--", path)
@@ -862,6 +969,11 @@ def base_comparison_errors(
     first. A base whose history never had the file is an adoption, with nothing to
     compare.
 
+    The projects are compared with the files at the same commit as the answers, so
+    deleting a project along with the answers file is noticed too. A line on standard
+    output says so when an earlier commit's answers are used, or when the change is an
+    adoption.
+
     Args:
         repository_root: The repository's top-level folder.
         base_revision: The base commit.
@@ -871,12 +983,14 @@ def base_comparison_errors(
     Returns:
         The transition errors, or one error when there's history but no usable
         baseline in it; and whether the base's own answers were unusable though its
-        history has the file, in which case every language should run.
+        history has the file, in which case every language should run. For an adoption,
+        and when ``answers`` is None, there are no errors and the second value is false.
 
     Raises:
         RevisionReadError: If Git can't read an answers file.
         subprocess.CalledProcessError: If Git can't list the history or the base's
             files.
+        UnicodeDecodeError: If the path of one of those files isn't UTF-8.
 
     """
     if answers is None:
@@ -980,7 +1094,12 @@ def read_tracked_text(repository_root: Path, path: str) -> str:
 def require_merge_built_on(repository_root: Path, base_revision: str) -> None:
     """Refuse a checked-out merge commit whose first parent isn't the base.
 
-    A commit that isn't a merge has no such parent to compare, so it's accepted.
+    For a pull request, GitHub checks out a merge commit whose first parent is the base.
+    If main moved after that commit was made, the run's base can be another commit, and
+    comparing the two would list changes that aren't the pull request's.
+
+    Only a commit with exactly two parents is checked. Any other has no such parent to
+    compare, so it's accepted.
 
     Args:
         repository_root: The repository's top-level folder.
@@ -1019,6 +1138,19 @@ def changes_since_base(
 ) -> list[str] | None:
     """List the files this run's change touches, once its base is known to be right.
 
+    Two kinds of run have no base: a manual one, whatever ``base_revision`` holds, and a
+    push whose base is all zeros, which is how GitHub reports a branch's first push. For
+    every other run, a base that can't be used stops the script. Going on as if it were
+    a first push would skip every comparison with the base.
+
+    A base can be used when it's a full SHA, of 40 or 64 lowercase hexadecimal digits,
+    and names a commit in this checkout. For a pull request, ``require_merge_built_on``
+    must accept it too. The base is compared with Git's index, which holds the same
+    files that ``git ls-files`` lists, so an edit that hasn't been staged doesn't count.
+    A deleted file counts as changed, and a moved one under both its old and its new
+    path. One line on standard output says what the run was compared with, or that it
+    has no base.
+
     Args:
         repository_root: The repository's top-level folder.
         event: What started the run, one of the ``--event`` choices.
@@ -1032,6 +1164,7 @@ def changes_since_base(
         CannotRunError: If the base is missing, malformed, or not in the checkout, or
             the checked-out merge commit isn't built on it.
         subprocess.CalledProcessError: If Git can't list the changes.
+        UnicodeDecodeError: If a changed path isn't UTF-8.
 
     """
     if event == "workflow_dispatch":
@@ -1088,6 +1221,11 @@ def report_decision(
 ) -> None:
     """Print why each language's job runs or doesn't.
 
+    GitHub shows only that a job was skipped, so the log has to say why. Each language
+    in ``languages`` gets one line: its job runs, its folder holds no project yet, its
+    project is incomplete, or this change doesn't affect it. The errors themselves are
+    printed by ``check_repository``.
+
     Args:
         decision: What CI should run.
         languages: The languages the workflow was rendered for.
@@ -1108,6 +1246,12 @@ def report_decision(
 
 def write_outputs(decision: Decision) -> None:
     """Append the decision to the file GitHub reads a step's outputs from.
+
+    Writes one ``name=value`` line for each output: ``<language>=true`` or ``false`` for
+    every language in ``ALL_LANGUAGES``, whether the repository has it or not, and then
+    ``csharp_solution=<file name>``, with nothing after the sign when there is no
+    solution. The workflow runs a language's job when its output is exactly ``true``.
+    Appending keeps whatever the step has already written to the file.
 
     Does nothing when the ``GITHUB_OUTPUT`` environment variable names no file, as on a
     developer's own computer.
@@ -1132,6 +1276,25 @@ def write_outputs(decision: Decision) -> None:
 
 def check_repository(arguments: argparse.Namespace, repository_root: Path) -> int:
     """Run every check and the decision, and report them.
+
+    The steps, in order:
+
+    1. Read the answers file. When Git doesn't track it, or its contents aren't valid
+       answers, that's an error, and the checks that need the answers are left out. When
+       it's tracked but can't be read or isn't UTF-8, nothing is known about it, so
+       ``CannotRunError`` ends the run.
+    2. Compare the answers with the workflow's, and ``LICENSE`` with the license answer.
+    3. List the changed files, and compare with the base if there is one. When the
+       base's own answers were unusable, a warning says so and the list is dropped, so
+       that every language with a project runs.
+    4. Check the layout and decide which jobs run. The kind and languages come from the
+       workflow, because its jobs are the ones that will run or not.
+    5. Print the decision, then every error as a line starting with ``::error::``, which
+       GitHub shows on the run, and write the outputs.
+
+    A broken rule doesn't stop the steps after it, so one run shows them all, and the
+    outputs are written either way. An exception in the first four does stop the run: no
+    outputs are written, and the errors found before it aren't shown.
 
     Args:
         arguments: The parsed command line.
@@ -1207,6 +1370,12 @@ def main(argument_list: Sequence[str] | None = None) -> int:
     variable names a file, as it does in a workflow step, appends ``<language>=true``
     or ``false`` for every language and ``csharp_solution=<name>`` to it.
 
+    Everything that can be expected to keep the script from running, such as a failing
+    Git command, a file that can't be read, or an unusable base, is printed as one
+    ``::error::`` line and gives status 2. Python's own traceback would end with status
+    1, which here means a broken rule, and would blame the change. Any other exception
+    is a bug in the script, so it isn't caught. ``check_repository`` has the steps.
+
     Args:
         argument_list: The arguments, or None to read ``sys.argv``.
 
@@ -1214,11 +1383,13 @@ def main(argument_list: Sequence[str] | None = None) -> int:
         0 when the repository is sound, 1 when it breaks a rule, 2 when the script
         can't run.
 
+    Raises:
+        SystemExit: If the command line is wrong, with status 2, or ``--help`` was
+            given, with status 0.
+
     """
     arguments = build_argument_parser().parse_args(argument_list)
 
-    # Python ends a traceback with status 1, which here means a broken rule, so every
-    # expected way of not being able to run is caught and given status 2.
     try:
         return check_repository(arguments, Path.cwd())
     except CannotRunError as cannot_run_error:

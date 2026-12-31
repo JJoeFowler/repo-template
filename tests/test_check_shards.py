@@ -83,11 +83,12 @@ def test_shards_that_ran_the_whole_suite_once_pass(
 ) -> None:
     """Two shards that between them ran every test once, all passing, pass.
 
-    The unwrap test's skip is the one the suite expects on Windows, so it counts.
+    This is the control for the failures below: a check that refused everything would
+    pass all of those tests, and would keep every pull request from being merged. The
+    unwrap test's skip is the one the suite expects on Windows, so it counts as run.
     """
     # Arrange: the four tests split over two shards, each once, with the one skip that
-    # Windows is expected to have. This is an ordinary good run, the control for the
-    # failures below.
+    # Windows is expected to have. Nothing here gives a reason to fail.
     write_results(
         tmp_path,
         [

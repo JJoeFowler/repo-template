@@ -41,6 +41,10 @@ DIAGNOSTIC_GUIDE_NAME: Final = "AnalyzerDiagnosticGuide.md"
 INSPECTION_GUIDE_NAME: Final = "ReSharper-Style-Inspection-Severities.md"
 SECTIONS_THAT_APPLY_TO_CSHARP: Final = ("[*]", "[*.cs]")
 
+# The tool works with two lines of each setting entry. It reads the key names from the
+# line that begins with the first of these, and rewrites the line that begins with the
+# second. The third is the whole new text of that second line when the configuration
+# sets none of the entry's keys.
 KEY_NAMES_PREFIX: Final = "- **EditorConfig key names:**"
 CURRENT_VALUE_PREFIX: Final = "- **Current template value:**"
 UNPINNED_VALUE_LINE: Final = (
@@ -56,6 +60,8 @@ DIAGNOSTIC_ROW: Final = re.compile(
 
 # A key name between backticks, as the guide's key-name lines write it.
 BACKTICKED_KEY: Final = re.compile(r"`([A-Za-z0-9_.]+)`")
+
+# The exit statuses for the two kinds of failure, which the module docstring explains.
 EXIT_DRIFT_FOUND: Final = 1
 EXIT_CANNOT_RUN: Final = 2
 
@@ -106,7 +112,13 @@ def read_values_for_csharp(editorconfig_text: str) -> dict[str, PinnedValue]:
     Only ``[*]`` and ``[*.cs]`` apply to every C# file, so only those sections are read;
     a narrower section such as ``[tests/**.cs]`` applies to some files only and would
     make "the template value" ambiguous. When both sections set a key, ``[*.cs]`` wins,
-    as it does in EditorConfig itself, whichever order the sections appear in.
+    whichever order the sections appear in. EditorConfig itself takes the later section,
+    so the two agree as long as ``[*.cs]`` comes after ``[*]`` in the file.
+
+    A key set twice in one section keeps its last value. Keys are compared without
+    regard to letter case. Blank lines, comment lines, and lines without ``=`` are
+    skipped, and everything after the first ``=`` is the value, without the spaces
+    around it.
 
     Args:
         editorconfig_text: The full text of the ``.editorconfig``.
@@ -150,6 +162,16 @@ def describe_current_value(key_names: list[str], values: dict[str, PinnedValue])
     because the effective default depends on the installed ReSharper and on personal
     settings.
 
+    For a setting that is set, the line has every such key with its value, in the order
+    of ``key_names``, separated by semicolons, and then the sections they come from,
+    joined by "and" when there are two, ``[*.cs]`` before ``[*]``::
+
+        - **Current template value:** `key = value`; `key = value` in the template's
+        `[*.cs]` section
+
+    It's one line in the guide. For a setting that isn't set, it's
+    ``UNPINNED_VALUE_LINE``.
+
     Args:
         key_names: The entry's EditorConfig key names, in the order the guide lists
             them.
@@ -177,8 +199,11 @@ def sync_setting_entries(guide_text: str, values: dict[str, PinnedValue]) -> str
     """Rewrite every "Current template value" line in one setting catalog.
 
     Each entry lists its key names before its current value, so the most recent key-name
-    line always belongs to the value line being rewritten. Lines are otherwise copied
-    unchanged.
+    line always belongs to the value line being rewritten. An entry without a key-name
+    line would get the previous entry's value, so the guide has to give each entry both.
+    A key name is anything between backticks on that line that has only letters, digits,
+    underscores, and dots. All other lines are copied unchanged. A line break is added
+    at the end of the text if it's missing, and blank lines there are kept.
 
     Args:
         guide_text: The catalog's Markdown.
@@ -207,8 +232,20 @@ def sync_inspection_table(guide_text: str, values: dict[str, PinnedValue]) -> st
 
     The table's columns are: category, inspection, ID, EditorConfig property, published
     default, current template state, recommendation. Only the state column is generated;
-    the recommendation is a person's judgment and stays as written. The summary line's
-    override count is regenerated too.
+    the recommendation is a person's judgment and stays as written.
+
+    A row belongs to the table when it starts with ``| Formatting Style |`` or
+    ``| Syntax Style |``, the two categories there are. A row of any other category is
+    copied unchanged and not counted, so a new category has to be added here. The
+    property is looked up without its backticks and in any letter case. The state
+    becomes one of these:
+
+    - ``value`` in ``section``, both in backticks, when the configuration sets it; or
+    - ``ReSharper <published default> (no template override)`` when it doesn't.
+
+    The first line that starts with ``**Inventory:**`` is written anew, with the number
+    of inspections, of overrides, and of the rest. Every row must have all seven
+    columns, separated by a ``|`` with a space on each side.
 
     Args:
         guide_text: The inspection guide's Markdown.
@@ -259,6 +296,17 @@ def read_diagnostic_rows(editorconfig_text: str) -> list[DiagnosticRow]:
     the run of ``none`` rows it belongs to. An enabled row takes a comment only when
     that comment sits directly above it and the row stands alone; a comment above a long
     run of enabled rows is a group heading, not a reason for its first row.
+
+    A comment block is a run of lines that start with ``#``, with not even a blank line
+    between it and what it belongs to: an enabled row, or the first of an unbroken run
+    of ``none`` rows, all of which get it. The ``#`` signs in front are removed and the
+    lines joined with spaces. A ``none`` row without a block gets ``(no reason given:
+    add one)``, so that the gap shows in the guide. An enabled row gets ``Enabled.``
+    when no comment is directly above it, or when the next line is another severity row,
+    enabled or not.
+
+    Every section is read, not only those for all C# files, because a severity can be
+    different for the tests, and each row says which section it's from.
 
     Args:
         editorconfig_text: The full text of the ``.editorconfig``.
@@ -321,6 +369,10 @@ def read_diagnostic_rows(editorconfig_text: str) -> list[DiagnosticRow]:
 def render_diagnostic_guide(rows: list[DiagnosticRow]) -> str:
     """Render the analyzer diagnostic inventory.
 
+    The file has a title and a note that it's generated, one heading for each scope, the
+    number of rows and of ``none`` rows, and one table with every row in the order
+    given: scope, diagnostic, severity, line, and reason.
+
     Sections become short scope aliases (``S1`` for ``[*.cs]`` and so on) so the table
     stays narrow. ``[*.cs]`` comes first, then the other sections alphabetically. A
     ``|`` in a reason becomes ``/``, since it would end the table cell.
@@ -371,6 +423,15 @@ def render_diagnostic_guide(rows: list[DiagnosticRow]) -> str:
 def expected_guide_files(repository_root: Path) -> dict[Path, str]:
     """Compute what every generated part of the guide should contain.
 
+    Nothing is written, so ``--check`` and rewriting use the same result. Three kinds of
+    file in the guide's folder have a generated part:
+
+    - ``AnalyzerDiagnosticGuide.md`` is generated as a whole, and is expected even if it
+      doesn't exist yet;
+    - ``ReSharper-Style-Inspection-Severities.md`` has the inspection table; and
+    - any other ``.md`` file that holds a "Current template value" line is a catalog of
+      settings.
+
     Args:
         repository_root: The repository root, containing ``.editorconfig`` and the guide
             directory.
@@ -414,7 +475,18 @@ def expected_guide_files(repository_root: Path) -> dict[Path, str]:
 
 
 def main(arguments: list[str] | None = None) -> int:
-    """Run the tool.
+    """Rewrite the guide's generated parts, or with ``--check`` only compare them.
+
+    A file has drifted when its text differs from the expected one, or it's missing. The
+    files are compared as text, so different line endings alone aren't drift. Rewriting
+    touches only those files, with LF line endings on every system, and prints
+    ``updated:`` and the path for each. ``--check`` writes nothing and prints ``out of
+    date:`` and the path instead.
+
+    A file that can't be read or written gives status 2 and the system's own reason on
+    standard error. A traceback would end with status 1, which means drift here. When a
+    write fails, the files written before it stay rewritten; running the tool again is
+    safe.
 
     Args:
         arguments: Command-line arguments, excluding the program name; ``None`` reads
@@ -423,6 +495,10 @@ def main(arguments: list[str] | None = None) -> int:
     Returns:
         The process exit status: 0 when nothing differs (or after rewriting), 1 when
         ``--check`` finds drift, 2 when the guide can't be read or written.
+
+    Raises:
+        SystemExit: If the command line is wrong, with status 2, or ``--help`` was
+            given, with status 0.
 
     """
     parser = argparse.ArgumentParser(

@@ -121,11 +121,22 @@ type RulesetKey = tuple[str, str]
 
 
 class SettingsError(Exception):
-    """A problem that stops the run, with a message for the person running it."""
+    """A problem that stops the run, with a message for the person running it.
+
+    ``main`` prints the message, says whether anything may already have been changed,
+    and ends with status 1. It covers mistakes in the files as well as refusals by
+    GitHub, so any other exception is a bug in the script.
+    """
 
 
 class NotFoundError(SettingsError):
-    """GitHub answered 404; only specific endpoints define this as off."""
+    """GitHub answered 404; only specific endpoints define this as off.
+
+    The code that calls such an endpoint catches this error and decides what it means
+    there: a feature that's off, a workflow that isn't on main, or no analysis yet.
+    Anywhere else it stops the run like any other ``SettingsError``, because GitHub also
+    answers 404 for something the sign-in isn't allowed to see.
+    """
 
 
 @dataclass(frozen=True)
@@ -228,6 +239,18 @@ class Change:
 def gh_api(method: HttpMethod, path: str, body: JsonValue = None) -> JsonValue:
     """Call GitHub's REST API with the GitHub CLI.
 
+    It runs ``gh api``, so the CLI's own sign-in is used and this script never sees a
+    token. The host is always github.com, even for somebody whose CLI is also signed in
+    to a company's GitHub, and the API version is always ``API_VERSION``. A body is sent
+    as JSON on standard input.
+
+    Each call is tried once. A write that failed or took too long may still have reached
+    GitHub, so the caller can't take an error to mean that nothing changed.
+
+    A 404 has an error of its own, because a few endpoints use it to say that a feature
+    is off. The CLI's exit status doesn't give the HTTP status, only its message does,
+    so the 404 is recognized by the text ``HTTP 404`` there.
+
     Args:
         method: The HTTP method.
         path: The path below the API's root, such as ``repos/owner/name``.
@@ -278,7 +301,8 @@ def gh_api(method: HttpMethod, path: str, body: JsonValue = None) -> JsonValue:
     if completed_process.returncode != 0:
         message = f"{method} {path} failed: {completed_process.stderr.strip()}"
 
-        # The CLI exits with 1 for every failure; only its message has the status.
+        # The CLI's exit status doesn't say which HTTP status GitHub gave; only its
+        # message does.
         if "HTTP 404" in completed_process.stderr:
             raise NotFoundError(message)
 
@@ -464,8 +488,12 @@ def _list_differences(
 def _live_rulesets(api: Api, repo: str, wanted: list[Ruleset]) -> LiveRulesets:
     """Find local rulesets by name and target; never select an ambiguous match.
 
+    When two have the same name and target, correcting one would leave the other, with
+    its own rules, in force. A person has to settle that, so the run stops. It also does
+    for two that the file doesn't name.
+
     Extra rulesets are not owned by these files and can still restrict merging.
-    GitHub permits at most 75 repository-level rulesets, so 100 covers them.
+    GitHub permits at most 75 repository-level rulesets, so one page of 100 covers them.
 
     Args:
         api: How to call GitHub.
@@ -506,6 +534,12 @@ def _ruleset_changes(
     api: Api, repo: str, wanted: list[Ruleset], ids: dict[RulesetKey, int]
 ) -> list[Change]:
     """Find local rulesets to create or replace; never delete other rulesets.
+
+    A ruleset GitHub doesn't have is created with POST. One it has is read by its
+    number, since GitHub's list leaves out the rules, and compared with the file as
+    ``differences`` describes. If anything differs, PUT replaces it as a whole under the
+    same number, so there is never a second copy, and the ruleset is never deleted. A
+    ruleset that the file doesn't name isn't looked at.
 
     Args:
         api: How to call GitHub.
@@ -586,6 +620,18 @@ def _switch_is_on(api: Api, repo: str, setting: str) -> bool:
 def _repository_changes(api: Api, repo: str, wanted: WantedSettings) -> list[Change]:
     """Find settings changes in dependency order; disable updates before alerts.
 
+    Some settings need another one first, so the order of the changes matters:
+
+    - Dependabot's security updates need its alerts. Features are therefore turned on in
+      the order of ``SWITCHES``, alerts first, and turned off in the opposite order.
+    - The CodeQL workflow comes after CodeQL's default setup, and is the last of these
+      changes. Turning default setup on switches the workflow off, and turning it off
+      again doesn't switch the workflow back on.
+
+    Nothing is written here. A CodeQL workflow that isn't on main is listed as a
+    difference and not raised as an error, so that a preview can still show everything
+    that is missing; ``check_ready`` refuses to apply without it.
+
     Args:
         api: How to call GitHub.
         repo: The repository, as ``owner/name``.
@@ -658,6 +704,9 @@ def _repository_changes(api: Api, repo: str, wanted: WantedSettings) -> list[Cha
 def _read_settings(path: Path) -> JsonValue:
     """Read a settings file, naming the file if it can't be read as JSON.
 
+    A template update can leave conflict markers in either file. JSON's own error gives
+    only a position, so the message adds which file it is and mentions the markers.
+
     Args:
         path: The file, which must be UTF-8.
 
@@ -713,6 +762,20 @@ def _load_settings(settings_dir: Path, for_fork: bool) -> WantedSettings:
 
     Check the shapes this script depends on, not GitHub's entire evolving API
     schema. GitHub still validates rule parameters and feature availability.
+
+    ``repository.json`` must be an object with exactly these keys, since a missing one
+    would never be compared and an unknown one would be ignored without a word:
+
+    - ``repository`` and ``workflow_permissions``, both objects, whose values
+      ``_check_managed_values`` checks. ``repository`` may hold none of the fields in
+      ``NOT_SETTINGS``, which decide what the repository is and not how it's set up.
+    - Each key of ``SWITCHES``, with true or false. Text such as "false" is refused,
+      because Python would count it as true. Security updates can't be on while the
+      alerts they need are off.
+    - ``code_scanning_default_setup``, an object, but only when it isn't for a fork.
+
+    ``_parse_rulesets`` checks ``rulesets.json``. The first mistake found stops the run,
+    and nothing has been asked of GitHub by then.
 
     Args:
         settings_dir: The folder holding ``repository.json`` and ``rulesets.json``.
@@ -797,6 +860,21 @@ def _check_managed_values(
     A setting that was left out would never be compared, so GitHub could have it either
     way and the run would still report success.
 
+    These are required:
+
+    - in ``repository``, true or false for ``allow_merge_commit``,
+      ``allow_squash_merge``, ``allow_rebase_merge``, ``allow_auto_merge``, and
+      ``delete_branch_on_merge``;
+    - in its ``security_and_analysis``, a ``status`` of ``enabled`` or ``disabled`` for
+      ``secret_scanning`` and ``secret_scanning_push_protection``;
+    - in ``workflow_permissions``, ``read`` or ``write`` for
+      ``default_workflow_permissions``, and true or false for
+      ``can_approve_pull_request_reviews``; and
+    - CodeQL's default setup as exactly ``{"state": "not-configured"}``, because GitHub
+      refuses the CodeQL workflow's results while default setup is on.
+
+    All of these share one message, which doesn't say which value is wrong.
+
     Args:
         repository: The file's fields for the repository itself. Other fields than the
             required ones are allowed, and left for GitHub to check.
@@ -850,6 +928,11 @@ def _parse_rulesets(contents: JsonValue, for_fork: bool) -> list[Ruleset]:
     mistake would replace stronger rules without a warning. That's why the two kinds of
     file have different shapes: a list for a repository's own, and an object with that
     list under ``FORK_RULESETS_NAME`` for a fork.
+
+    How strict the rules are doesn't tell the kinds apart, because a repository may
+    choose fewer rules for itself on purpose. The list can't be empty, and
+    ``_parse_ruleset`` checks each entry. A fork's rulesets are then checked together by
+    ``_check_fork_is_protected``.
 
     Args:
         contents: The decoded file.
@@ -907,6 +990,11 @@ def _check_fork_is_protected(rulesets: Sequence[Ruleset]) -> None:
     somewhere else would therefore take the protection away, and the run would still
     report success.
 
+    For each target in ``FORK_PROTECTS``, some ruleset for that target must include its
+    pattern, or ``~ALL``. The patterns are compared as text, so another one that happens
+    to cover the same branch or tags isn't recognized. More patterns may be included,
+    and aren't checked.
+
     Args:
         rulesets: The file's rulesets, each already checked by itself.
 
@@ -930,6 +1018,10 @@ def _check_fork_is_protected(rulesets: Sequence[Ruleset]) -> None:
 
 def _fork_patterns(ruleset: JsonObject, key: RulesetKey) -> list[JsonValue]:
     """Read which branches or tags a fork's ruleset is for.
+
+    Its conditions must be exactly ``{"ref_name": {"include": [...], "exclude": []}}``.
+    Something excluded could be the very branch or tags the ruleset has to protect, and
+    another kind of condition could narrow it in a way this script doesn't know.
 
     Args:
         ruleset: The ruleset, as the file has it.
@@ -961,6 +1053,20 @@ def _parse_ruleset(item: JsonValue, for_fork: bool) -> Ruleset:
 
     The rules' own contents are checked only where the script depends on them, and only
     in an active ruleset, since one that isn't enforced can't block anything.
+
+    These are always checked, in this order:
+
+    1. Its parts: a ``name``; a ``target`` of ``branch`` or ``tag``; an ``enforcement``
+       of ``active``, ``disabled``, or ``evaluate``; ``conditions``, an object;
+       ``rules``, a list of objects that each have a ``type``; and ``bypass_actors``, a
+       list of objects.
+    2. That no list in it holds two items with the same ``_item_key``, because items are
+       matched by it, and one version would hide the other.
+    3. For a fork, everything in ``_check_fork_ruleset``.
+
+    Last, and only in an active ruleset, ``_scan_tool_names`` checks each
+    ``code_scanning`` rule and ``_check_required_checks`` each
+    ``required_status_checks`` rule.
 
     Args:
         item: One entry of the file's list.
@@ -1042,6 +1148,11 @@ def _check_fork_ruleset(
     It replaces the fork's own ruleset of the same name. One that is switched off, or
     has fewer rules, would take protection away while the run reports success.
 
+    It must have every rule in ``FORK_RULES`` for its target and no other, let nobody
+    bypass them, and be active. A rule that doesn't belong is reported first, and is
+    refused in a ruleset that's switched off too, because it could refuse the original
+    project's updates as soon as somebody switched it on.
+
     Args:
         key: The ruleset's name and target; the target is ``branch`` or ``tag``.
         rule_types: The type of each of its rules.
@@ -1116,7 +1227,8 @@ def _check_required_checks(rule: JsonObject) -> None:
     """Check that a rule requires exactly the check that ``check_ready`` looks for.
 
     Main could otherwise require a check that nobody has made sure exists, and every
-    merge would wait for it.
+    merge would wait for it. So the rule's list must hold one entry, with
+    ``REQUIRED_CHECK`` as its name, ``REQUIRED_CHECK_APP`` as its app, and nothing else.
 
     Args:
         rule: A rule of type ``required_status_checks``.
@@ -1142,6 +1254,11 @@ def _check_required_checks(rule: JsonObject) -> None:
 def _repo_info(api: Api, repo: str) -> JsonObject:
     """Verify the explicit GitHub.com target and administrative access.
 
+    The name becomes part of every API path, so its form is checked before GitHub is
+    asked anything: an owner, one slash, and a name, in the characters GitHub allows.
+    Anything else could turn a request for one thing into a request for another. Then
+    the repository is read, and ``_check_target`` checks the answer.
+
     Args:
         api: How to call GitHub.
         repo: The repository, as ``owner/name``. Nothing about it is checked before.
@@ -1165,6 +1282,10 @@ def _repo_info(api: Api, repo: str) -> JsonObject:
 
 def _check_target(answer: JsonValue, repo: str) -> JsonObject:
     """Check that an answer is about the named repository, and that it can be changed.
+
+    GitHub sends requests for a renamed repository on to its new name. The person may
+    not know about that, so an answer with another name stops the run instead of being
+    followed. Names are compared without regard to letter case, as GitHub does.
 
     Args:
         answer: What GitHub answered when asked for the repository.
@@ -1394,6 +1515,17 @@ def _codeql_analyzed(api: Api, repo: str, head: str) -> bool:
     default setup don't count: it leaves out pull requests from forks. This
     doesn't show that every language was scanned.
 
+    One page is read, with at most 100 analyses. One of them counts when it's of main,
+    of exactly this commit, by the tool CodeQL, and its ``analysis_key`` starts with the
+    workflow's path and a colon. These are checked in that order. If one of them can't
+    be read before the analysis has been ruled out, the run stops, because it could be a
+    failed one that counts.
+
+    GitHub keeps old results, so only the newest analysis in each category decides. One
+    bad scan that a later one replaced doesn't matter, but a category whose newest scan
+    failed does, even if another category was scanned later. An analysis failed unless
+    its ``error`` is an empty text.
+
     Args:
         api: How to call GitHub.
         repo: The repository, as ``owner/name``.
@@ -1461,6 +1593,12 @@ def _wait_for_codeql(
     would fix it. A scan takes a minute or two, so wait for it, and start one if
     none is running: the workflow may have been off when main was pushed.
 
+    If main has been analyzed already, it returns at once. A run counts as running when
+    it's for main at this commit and isn't completed; one for another branch at the same
+    commit never gives a result for main. Then the analyses are read up to
+    ``CODE_SCANNING_ATTEMPTS`` times, with a pause of ``CODE_SCANNING_WAIT_SECONDS``
+    before each. A failed analysis ends the wait at once.
+
     Args:
         api: How to call GitHub.
         repo: The repository, as ``owner/name``.
@@ -1527,15 +1665,34 @@ def apply(
 ) -> list[Change]:
     """Write and verify prerequisite settings before changing any ruleset.
 
-    Poll configuration, not merely PATCH acceptance; then verify a real
-    analysis before any active rule requiring CodeQL is written. Recheck the
-    live ruleset plan before the wait and before each write, to avoid
-    overwriting a ruleset edited on GitHub meanwhile. There is no transactional
-    REST API: report partial failure rather than automatically undoing remote
-    settings.
+    The rulesets come last because main's can block every merge, including the one that
+    would repair what it waits for. The steps, in order:
+
+    1. Make the changes to the repository's settings, and read them all back. GitHub
+       accepts a change to CodeQL's default setup before it's done, so while that one
+       still differs, read again up to ``CODE_SCANNING_ATTEMPTS`` times, with a pause of
+       ``CODE_SCANNING_WAIT_SECONDS`` before each. If anything still differs, return it,
+       with the rulesets unchanged.
+    2. Read the rulesets again. Stop if the managed ones no longer lead to the plan the
+       person approved, or if an unmanaged one was added, removed, or switched on or
+       off. A changed rule inside an unmanaged ruleset isn't noticed.
+    3. If a ruleset has to change, make sure that main is ready, with ``check_ready``.
+       If one of those rulesets requires CodeQL's results, wait until CodeQL has
+       analyzed that commit.
+    4. Write the rulesets, those for tags first and those for branches last, otherwise
+       in the file's order. Before each one for branches, check main again, and stop if
+       it has moved, because nothing is known about the new commit. Then, right before
+       every write, read the rulesets once more and repeat step 2's checks against the
+       changes that are still to make, so that nobody's edit is overwritten.
+    5. Repeat step 2's check of the unmanaged rulesets. Then read back every setting and
+       managed ruleset, and return what still differs.
 
     A fork's rulesets wait for no workflow, so CI, CodeQL, and the commit that main is
     at aren't looked at there.
+
+    GitHub's REST API can't make several changes as one. When a step fails, the changes
+    before it stay. Nothing is undone automatically; ``main`` tells the person that some
+    settings may already be applied.
 
     Args:
         api: How to call GitHub.
@@ -1641,6 +1798,11 @@ def _report_unmanaged(
 ) -> None:
     """List untouched local policies and require explicit consent to coexist.
 
+    GitHub enforces all active rulesets together, so one that the files don't name can
+    still block merging. The script doesn't own it and never changes it, but a person
+    has to have looked at it. A run with ``--apply`` therefore stops without
+    ``--allow-unmanaged-rulesets``, even if no managed setting differs.
+
     Args:
         unmanaged: The descriptions of the rulesets the files don't name.
         applying: Whether this run will write; a preview only lists them.
@@ -1682,6 +1844,26 @@ def main(argument_list: Sequence[str] | None = None, api: Api = gh_api) -> int:
     Every problem the script expects, from a mistake in a file to a refusal by GitHub,
     ends as a message that also says whether anything may have been written. Any other
     error is a bug in the script, so it isn't caught.
+
+    The files are read and checked first, before GitHub is asked anything. What the
+    repository must then be depends on the options:
+
+    - ``--fork``, with or without ``--apply``: a fork, because the lighter rules would
+      replace stronger ones of the same name anywhere else. It needs ``--settings-dir``,
+      since the default folder holds this repository's own settings, which a fork can't
+      meet.
+    - ``--apply`` alone: ready for the full settings, as ``check_ready`` describes.
+    - Neither, a plain preview: only the repository that was named, with admin rights.
+      It still works where applying would be refused, because it's how a person finds
+      out what is missing.
+
+    Next it reads the live settings, lists the rulesets that the files don't name, and
+    prints every difference. A preview ends there, and so does a run with ``--apply``
+    when nothing differs. Otherwise ``apply`` makes the changes and reads them back, and
+    whatever still differs is a failure.
+
+    Every call goes through ``_guard_target``, which checks before each write that the
+    name still means the same repository.
 
     Args:
         argument_list: The arguments, or None to use the command line's.

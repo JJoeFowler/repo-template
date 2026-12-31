@@ -18,7 +18,11 @@ SCRIPT: Final = TEMPLATE_ROOT / "template" / "tools" / "github" / "apply_setting
 
 
 def test_the_script_accepts_the_fork_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A mistake in the files is found by CI, before anyone tries to use them."""
+    """A mistake in the files is found by CI, before anyone tries to use them.
+
+    The script's own tests use a fixed copy, so they would pass with a mistake here. It
+    would then show only when somebody applied the settings to a fork.
+    """
     # Arrange: the script, loaded from its file, because it isn't part of a package. It
     # has to be in sys.modules while it loads, or its dataclasses can't be made.
     specification = importlib.util.spec_from_file_location("apply_settings", SCRIPT)
@@ -32,7 +36,10 @@ def test_the_script_accepts_the_fork_settings(monkeypatch: pytest.MonkeyPatch) -
     # for a mistake.
     wanted = script._load_settings(FORK_SETTINGS_DIR, for_fork=True)
 
-    # Assert: no error, and both files say something.
+    # Assert: no error, which means that the files pass every check the script makes of
+    # them, including that each rule is one a fork may have. Neither part is empty, so
+    # the files were really read. Whether the values are the agreed ones is for the two
+    # tests below.
     assert wanted.repository
     assert wanted.rulesets
 
