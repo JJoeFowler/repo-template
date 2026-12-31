@@ -45,6 +45,9 @@ REPOSITORY_SETTINGS_DIR: Final = settings.SETTINGS_DIR
 # A fixed copy for testing the script, so changing the real ones can't fail a test.
 SETTINGS_DIR: Final = Path(__file__).resolve().parent / "fixtures" / "settings"
 
+# A fixed set of lighter settings, for testing the script on a fork.
+FORK_SETTINGS_DIR: Final = SETTINGS_DIR.with_name("fork-settings")
+
 
 def json_object(value: settings.JsonValue) -> JsonObject:
     """Take a decoded value that must be an object, for a test to read or change.
@@ -345,7 +348,8 @@ class FakeGitHub:
         unless CodeQL's default setup is really off, the scanning workflow is on, and
         that workflow has a successful analysis of the current commit. Asking for a scan
         fails the test unless the workflow is on and the scan is of main. Only creating
-        ``main`` is checked this way, not updating it.
+        ``main`` is checked this way, not updating it, and not in a fork, whose ``main``
+        ruleset must not depend on any of this.
 
         A new ruleset gets the next number as its ID. An update replaces the whole
         ruleset, as GitHub's PUT does. Asking for a scan doesn't finish one: only
@@ -365,7 +369,7 @@ class FakeGitHub:
         """
         values = {} if body is None else body
         if rest == "rulesets":
-            if values["name"] == "main":
+            if values["name"] == "main" and not self.fork:
                 assert self.code_scanning["state"] == "not-configured"
                 assert self.scan_workflow == "active"
                 assert self.code_scanning_delay == 0
@@ -1094,6 +1098,210 @@ def test_a_failed_call_stops_the_run(capsys: pytest.CaptureFixture[str]) -> None
     assert "HTTP 403" in capsys.readouterr().err
 
 
+def fork_of_another_project() -> FakeGitHub:
+    """Make a fork that has none of this repository's workflows.
+
+    Returns:
+        A stand-in for a fork whose default branch isn't main, whose CI has failed, and
+        which has neither the CodeQL workflow nor an analysis. The full settings can't
+        be applied to it.
+    """
+    github = FakeGitHub()
+    github.fork = True
+    github.default_branch = "develop"
+    github.check_conclusion = "failure"
+    github.scan_workflow = ""
+    github.codeql_analysis_ready = False
+    return github
+
+
+def test_a_fork_gets_the_lighter_settings_without_our_workflows() -> None:
+    """A fork is protected even though it has another project's workflows.
+
+    The script used to refuse every fork, so forks stayed without any protection. It
+    must not ask a fork for this repository's CI or CodeQL, which may not exist there,
+    and must leave alone whatever scanning the original project has set up.
+    """
+    # Arrange: a fork that would fail every condition the full settings have.
+    github = fork_of_another_project()
+
+    # Act: apply the lighter settings, then again, since a second run shows whether the
+    # first one's result reads back as finished.
+    arguments = ("--fork", "--settings-dir", str(FORK_SETTINGS_DIR), "--apply")
+    first_code = run(github, *arguments)
+    first_writes = list(github.writes)
+    second_code = run(github, *arguments)
+
+    # Assert: both rulesets and the one wanted switch are there, the second run wrote
+    # nothing, and neither run looked at CI, CodeQL, or a branch called main.
+    assert (first_code, second_code) == (0, 0)
+    assert [item["name"] for item in github.rulesets.values()] == [
+        "Release Tags",
+        "main",
+    ]
+    assert github.switches == {"vulnerability-alerts"}
+    assert github.repository["allow_merge_commit"] is False
+    assert github.writes == first_writes
+    assert not [
+        path
+        for path in github.reads
+        if path.startswith(("commits/", "code-scanning/", "actions/workflows/"))
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [pytest.param((), id="preview"), pytest.param(("--apply",), id="apply")],
+)
+def test_fork_settings_are_refused_for_a_repository_that_is_not_a_fork(
+    extra: tuple[str, ...], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A mistyped name can't weaken a repository that has the full settings.
+
+    Both kinds of settings have a ruleset called main, so the lighter one would replace
+    the stronger one, and pull requests and CI would no longer be required.
+    """
+    # Arrange: a repository with the full settings already applied, which is what there
+    # is to lose. The record of writes is cleared, so it holds only this run's.
+    github = FakeGitHub()
+    assert run(github, "--apply") == 0
+    github.writes.clear()
+
+    # Act: ask for the lighter settings, in a preview too, because a person who saw a
+    # plausible list there might go on.
+    code = run(github, "--fork", "--settings-dir", str(FORK_SETTINGS_DIR), *extra)
+
+    # Assert: refused for this reason, with nothing written.
+    assert code == 1
+    assert github.writes == []
+    assert "isn't a fork" in capsys.readouterr().err
+
+
+def test_fork_needs_a_folder_with_its_settings() -> None:
+    """Asking for a fork's settings never falls back on this repository's own.
+
+    The default folder has the full settings, which a fork can't meet.
+    """
+    # Arrange: a fork, which is what the option is for.
+    github = fork_of_another_project()
+
+    # Act: leave out the folder, as someone might who expects it to be found.
+    with pytest.raises(SystemExit) as stopped:
+        run(github, "--fork", "--apply")
+
+    # Assert: the status for a wrong command, before GitHub was even read.
+    assert stopped.value.code == 2
+    assert github.reads == []
+    assert github.writes == []
+
+
+@pytest.mark.parametrize(
+    "enforcement",
+    [
+        pytest.param("active", id="active"),
+        pytest.param("disabled", id="disabled"),
+    ],
+)
+@pytest.mark.parametrize(
+    "rule_type",
+    [
+        pytest.param("required_status_checks", id="ci"),
+        pytest.param("code_scanning", id="scan"),
+        pytest.param("code_quality", id="quality"),
+        pytest.param("required_deployments", id="deployment"),
+        pytest.param("workflows", id="workflow"),
+    ],
+)
+def test_a_fork_rule_that_waits_for_a_result_is_refused(
+    rule_type: str,
+    enforcement: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Merging in a fork never waits for a result that may not come.
+
+    The script makes sure that such a result exists before main requires it, but only
+    for this repository's own workflows. A rule that's switched off counts too, because
+    it would block merging as soon as somebody switched it on. The message says that a
+    fork can't have the rule, whatever else is wrong with it: being told to correct one
+    of its values would only lead to the next refusal.
+    """
+    # Arrange: a rule of this type, without the values it needs, in a fork's ruleset.
+    text = (FORK_SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
+    rulesets: list[JsonObject] = json.loads(text)
+    rulesets[0]["enforcement"] = enforcement
+    json_list(rulesets[0]["rules"]).append({"type": rule_type})
+    (tmp_path / "rulesets.json").write_text(json.dumps(rulesets), encoding="utf-8")
+    shutil.copy(FORK_SETTINGS_DIR / "repository.json", tmp_path)
+    github = fork_of_another_project()
+
+    # Act: use --apply, since a preview never writes and so would prove nothing.
+    code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: refused with nothing written, for the right reason.
+    assert code == 1
+    assert github.writes == []
+    assert f"the rule {rule_type!r} can't be used for a fork" in capsys.readouterr().err
+
+
+def test_a_missing_fork_setting_is_not_blamed_on_codeql(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A fork's file has nothing about CodeQL, so its errors don't ask for it.
+
+    Someone who added what such a message asks for would have the file refused again.
+    """
+    # Arrange: a fork's files, with one setting left out.
+    contents = json.loads(
+        (FORK_SETTINGS_DIR / "repository.json").read_text(encoding="utf-8")
+    )
+    del contents["repository"]["allow_auto_merge"]
+    (tmp_path / "repository.json").write_text(json.dumps(contents), encoding="utf-8")
+    shutil.copy(FORK_SETTINGS_DIR / "rulesets.json", tmp_path)
+    github = fork_of_another_project()
+
+    # Act: read them as a fork's settings.
+    code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: refused, without a word about CodeQL.
+    assert code == 1
+    assert github.writes == []
+    message = capsys.readouterr().err
+    assert "missing or invalid managed setting" in message
+    assert "CodeQL" not in message
+
+
+@pytest.mark.parametrize(
+    ("fork", "options", "settings_dir"),
+    [
+        pytest.param(True, ("--fork",), SETTINGS_DIR, id="full-settings-for-a-fork"),
+        pytest.param(False, (), FORK_SETTINGS_DIR, id="fork-settings-without-fork"),
+    ],
+)
+def test_one_kind_of_settings_is_refused_as_the_other(
+    fork: bool,
+    options: tuple[str, ...],
+    settings_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Naming the wrong folder changes nothing.
+
+    Without ``--fork``, the lighter rules would replace a repository's stronger ones of
+    the same name, and nothing would show that its protection had become weaker.
+    """
+    # Arrange: a repository of the right kind, so only the folder is wrong.
+    github = fork_of_another_project() if fork else FakeGitHub()
+
+    # Act: name the folder with the other kind of settings.
+    code = run(github, *options, "--settings-dir", str(settings_dir), "--apply")
+
+    # Assert: refused before any write. The message names the key that only the full
+    # settings have, or says what such a file must hold.
+    assert code == 1
+    assert github.writes == []
+    assert "repository.json: expected settings objects" in capsys.readouterr().err
+
+
 def test_the_required_check_is_the_one_the_workflow_reports() -> None:
     """The check that main requires is one that CI really reports.
 
@@ -1160,7 +1368,7 @@ def test_this_repositorys_own_settings_are_accepted() -> None:
 
     # Act: read them with the same function that a run uses, which raises an error for a
     # mistake.
-    wanted = settings._load_settings(settings_dir)
+    wanted = settings._load_settings(settings_dir, for_fork=False)
 
     # Assert: no error, and neither file is empty. Nothing is expected of the values,
     # because choosing those is up to the repository.
