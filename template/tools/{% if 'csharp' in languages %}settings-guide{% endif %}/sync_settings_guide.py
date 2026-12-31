@@ -23,7 +23,8 @@ Usage, from the repository root::
 
 ``--check`` exits with status 1 and names each file that would change, so it can run in
 CI. Exit status 0 means the guide already matches the configuration; status 2 means the
-guide or the configuration couldn't be read. The tool uses only the standard library.
+guide or the configuration couldn't be read, or the inspection table has a mistake in
+its layout. The tool uses only the standard library.
 """
 
 from __future__ import annotations
@@ -53,6 +54,11 @@ UNPINNED_VALUE_LINE: Final = (
     "ReSharper's File Formatting Info rather than assuming one."
 )
 
+# How the header row of the inspection-severity table starts, and how many columns every
+# row of the table has.
+INSPECTION_HEADER_PREFIX: Final = "| Category |"
+INSPECTION_COLUMN_COUNT: Final = 7
+
 # A severity row: "dotnet_diagnostic.<rule>.severity = <severity>".
 DIAGNOSTIC_ROW: Final = re.compile(
     r"dotnet_diagnostic\.(?P<rule>\S+)\.severity\s*=\s*(?P<severity>\S+)"
@@ -64,6 +70,14 @@ BACKTICKED_KEY: Final = re.compile(r"`([A-Za-z0-9_.]+)`")
 # The exit statuses for the two kinds of failure, which the module docstring explains.
 EXIT_DRIFT_FOUND: Final = 1
 EXIT_CANNOT_RUN: Final = 2
+
+
+class GuideLayoutError(Exception):
+    """The inspection table isn't laid out as the tool needs it.
+
+    The message names the file, the line if there is one, and what to do. It ends the
+    run with status 2, because the table can't be compared with the configuration.
+    """
 
 
 @dataclass(frozen=True)
@@ -234,18 +248,23 @@ def sync_inspection_table(guide_text: str, values: dict[str, PinnedValue]) -> st
     default, current template state, recommendation. Only the state column is generated;
     the recommendation is a person's judgment and stays as written.
 
-    A row belongs to the table when it starts with ``| Formatting Style |`` or
-    ``| Syntax Style |``, the two categories there are. A row of any other category is
-    copied unchanged and not counted, so a new category has to be added here. The
-    property is looked up without its backticks and in any letter case. The state
-    becomes one of these:
+    The table starts at the first line that starts with ``| Category |``, its header.
+    The line after that is the separator, and every line from there to the next blank
+    line, or to the end of the text, is a row. The category itself isn't looked at, so a
+    row in a new category is handled like any other. Lines outside the table are copied
+    unchanged, apart from the inventory line described below. The property is looked up
+    without its backticks and in any letter case. The state becomes one of these:
 
     - ``value`` in ``section``, both in backticks, when the configuration sets it; or
     - ``ReSharper <published default> (no template override)`` when it doesn't.
 
     The first line that starts with ``**Inventory:**`` is written anew, with the number
-    of inspections, of overrides, and of the rest. Every row must have all seven
-    columns, separated by a ``|`` with a space on each side.
+    of inspections, of overrides, and of the rest.
+
+    Every row must have exactly seven columns, separated by a ``|`` with a space on each
+    side. Any other number stops the tool, because it finds the cells by position, and
+    could read or overwrite the wrong one. A guide without the header stops it too,
+    since its rows would otherwise be passed over without a word.
 
     Args:
         guide_text: The inspection guide's Markdown.
@@ -254,16 +273,52 @@ def sync_inspection_table(guide_text: str, values: dict[str, PinnedValue]) -> st
     Returns:
         The guide with its state column and override count regenerated.
 
+    Raises:
+        GuideLayoutError: If the table's header is missing, or a row doesn't have seven
+            columns.
+
     """
-    output_lines = []
+    guide_name = (SETTINGS_GUIDE_DIRECTORY / INSPECTION_GUIDE_NAME).as_posix()
+    lines = guide_text.splitlines()
+    header_index = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if line.startswith(INSPECTION_HEADER_PREFIX)
+        ),
+        None,
+    )
+    if header_index is None:
+        message = (
+            f"{guide_name}: no line starts with '{INSPECTION_HEADER_PREFIX}', so the "
+            "inspection table can't be found; put its header row back"
+        )
+        raise GuideLayoutError(message)
+
+    # The rows start after the header and the separator line below it.
+    output_lines = lines[: header_index + 2]
+    in_table = True
     total_inspections = 0
     overridden_inspections = 0
-    for line in guide_text.splitlines():
-        if line.startswith("| Formatting Style |") or line.startswith(
-            "| Syntax Style |"
-        ):
+    for line_number, line in enumerate(
+        lines[header_index + 2 :], start=header_index + 3
+    ):
+        if not line.strip():
+            in_table = False
+
+        if in_table:
             cells = line.strip().strip("|").split(" | ")
             cells = [cell.strip() for cell in cells]
+            if len(cells) != INSPECTION_COLUMN_COUNT:
+                message = (
+                    f"{guide_name}, line {line_number}: the row "
+                    f"'{' | '.join(cells[:2])}' has {len(cells)} column(s), not "
+                    f"{INSPECTION_COLUMN_COUNT}; give it the columns of the table's "
+                    "header, with ' | ' between them, or put a blank line before it "
+                    "if it isn't part of the table"
+                )
+                raise GuideLayoutError(message)
+
             property_name = cells[3].strip("`")
             published_default = cells[4]
             pinned = values.get(property_name.lower())
@@ -441,6 +496,8 @@ def expected_guide_files(repository_root: Path) -> dict[Path, str]:
         text; other files are left out.
 
     Raises:
+        GuideLayoutError: If the inspection table's header is missing, or one of its
+            rows has the wrong number of columns.
         OSError: If a file can't be read, or the guide folder doesn't exist.
         UnicodeDecodeError: If a file isn't UTF-8.
 
@@ -484,9 +541,10 @@ def main(arguments: list[str] | None = None) -> int:
     date:`` and the path instead.
 
     A file that can't be read or written gives status 2 and the system's own reason on
-    standard error. A traceback would end with status 1, which means drift here. When a
-    write fails, the files written before it stay rewritten; running the tool again is
-    safe.
+    standard error, and a mistake in the inspection table's layout gives status 2 and
+    what to fix. A traceback would end with status 1, which means drift here. A layout
+    mistake is found before anything is written. When a write fails, the files written
+    before it stay rewritten; running the tool again is safe.
 
     Args:
         arguments: Command-line arguments, excluding the program name; ``None`` reads
@@ -494,7 +552,8 @@ def main(arguments: list[str] | None = None) -> int:
 
     Returns:
         The process exit status: 0 when nothing differs (or after rewriting), 1 when
-        ``--check`` finds drift, 2 when the guide can't be read or written.
+        ``--check`` finds drift, 2 when the guide can't be read or written, or its
+        inspection table has a mistake in its layout.
 
     Raises:
         SystemExit: If the command line is wrong, with status 2, or ``--help`` was
@@ -532,8 +591,8 @@ def main(arguments: list[str] | None = None) -> int:
         for path in drifted:
             path.write_text(expected[path], encoding="utf-8", newline="\n")
             print(f"updated: {path.relative_to(parsed.root)}")
-    except (OSError, UnicodeDecodeError) as file_error:
-        print(f"error: {file_error}", file=sys.stderr)
+    except (GuideLayoutError, OSError, UnicodeDecodeError) as guide_error:
+        print(f"error: {guide_error}", file=sys.stderr)
         return EXIT_CANNOT_RUN
 
     return 0

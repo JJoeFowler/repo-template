@@ -1224,7 +1224,7 @@ def report_decision(
     GitHub shows only that a job was skipped, so the log has to say why. Each language
     in ``languages`` gets one line: its job runs, its folder holds no project yet, its
     project is incomplete, or this change doesn't affect it. The errors themselves are
-    printed by ``check_repository``.
+    printed by ``main``.
 
     Args:
         decision: What CI should run.
@@ -1274,8 +1274,10 @@ def write_outputs(decision: Decision) -> None:
         output_file.write(f"csharp_solution={decision.csharp_solution}\n")
 
 
-def check_repository(arguments: argparse.Namespace, repository_root: Path) -> int:
-    """Run every check and the decision, and report them.
+def check_repository(
+    arguments: argparse.Namespace, repository_root: Path, errors: list[str]
+) -> None:
+    """Run every check and the decision, collecting every broken rule.
 
     The steps, in order:
 
@@ -1289,19 +1291,18 @@ def check_repository(arguments: argparse.Namespace, repository_root: Path) -> in
        that every language with a project runs.
     4. Check the layout and decide which jobs run. The kind and languages come from the
        workflow, because its jobs are the ones that will run or not.
-    5. Print the decision, then every error as a line starting with ``::error::``, which
-       GitHub shows on the run, and write the outputs.
+    5. Print the decision and write the outputs.
 
-    A broken rule doesn't stop the steps after it, so one run shows them all, and the
-    outputs are written either way. An exception in the first four does stop the run: no
-    outputs are written, and the errors found before it aren't shown.
+    A broken rule doesn't stop the steps after it, so one run finds them all, and the
+    outputs are written either way. An exception in the first four does stop the run,
+    and no outputs are written. The errors go into the caller's list, and aren't
+    returned, so that ``main`` can still show the ones found before an exception.
 
     Args:
         arguments: The parsed command line.
         repository_root: The repository's top-level folder.
-
-    Returns:
-        0 when the repository is sound, 1 when it breaks a rule.
+        errors: The list to add one message to for each broken rule, in the order the
+            steps find them. The caller passes it empty.
 
     Raises:
         CannotRunError: If the base can't be used or a file can't be read.
@@ -1312,7 +1313,6 @@ def check_repository(arguments: argparse.Namespace, repository_root: Path) -> in
     """
     workflow = Answers(arguments.kind, arguments.license, tuple(arguments.languages))
     tracked_files = git_paths(repository_root, "ls-files", "-z", "--cached")
-    errors: list[str] = []
 
     answers: Answers | None = None
     if ANSWERS_FILE not in tracked_files:
@@ -1356,11 +1356,7 @@ def check_repository(arguments: argparse.Namespace, repository_root: Path) -> in
     )
     errors.extend(decision.errors)
     report_decision(decision, workflow.languages, tracked_files)
-    for error in errors:
-        print(f"::error::{error}")
-
     write_outputs(decision)
-    return EXIT_CONTRACT_BROKEN if errors else 0
 
 
 def main(argument_list: Sequence[str] | None = None) -> int:
@@ -1376,6 +1372,11 @@ def main(argument_list: Sequence[str] | None = None) -> int:
     1, which here means a broken rule, and would blame the change. Any other exception
     is a bug in the script, so it isn't caught. ``check_repository`` has the steps.
 
+    Every broken rule is printed after that, each as a line starting with ``::error::``,
+    which GitHub shows on the run. When the script can't run, those are the ones it
+    found before it stopped, so that they can be fixed at the same time. The status is
+    still 2, because the run isn't complete.
+
     Args:
         argument_list: The arguments, or None to read ``sys.argv``.
 
@@ -1389,9 +1390,12 @@ def main(argument_list: Sequence[str] | None = None) -> int:
 
     """
     arguments = build_argument_parser().parse_args(argument_list)
+    errors: list[str] = []
+    exit_status = EXIT_CANNOT_RUN
 
     try:
-        return check_repository(arguments, Path.cwd())
+        check_repository(arguments, Path.cwd(), errors)
+        exit_status = EXIT_CONTRACT_BROKEN if errors else 0
     except CannotRunError as cannot_run_error:
         print(f"::error::{cannot_run_error}")
     except subprocess.CalledProcessError as git_error:
@@ -1401,7 +1405,10 @@ def main(argument_list: Sequence[str] | None = None) -> int:
     except (OSError, UnicodeDecodeError) as system_error:
         print(f"::error::Git or a file couldn't be used: {system_error}")
 
-    return EXIT_CANNOT_RUN
+    for error in errors:
+        print(f"::error::{error}")
+
+    return exit_status
 
 
 if __name__ == "__main__":

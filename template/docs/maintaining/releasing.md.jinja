@@ -57,7 +57,7 @@ The version lives in each package's manifest, such as {% set manifests = [] %}{%
 How to set the version, here to `0.2.0`:
 
 {% if 'python' in languages %}- **Python:** change it in `python/pyproject.toml`, then run `uv lock` in `python/`, which updates `uv.lock`. CI refuses a `uv.lock` that still has the old version.
-{% endif %}{% if 'typescript' in languages %}- **TypeScript:** run `npm version 0.2.0 --no-git-tag-version` in `typescript/`. It changes the version in `package.json` and `package-lock.json`, and nothing else. Don't use `npm install --package-lock-only`, which can change other entries. `npm ci` accepts a `package-lock.json` with the old version, so CI won't catch a forgotten one.
+{% endif %}{% if 'typescript' in languages %}- **TypeScript:** run `npm version 0.2.0 --no-git-tag-version` in `typescript/`. It changes the version in `package.json` and `package-lock.json`, and nothing else. Don't use `npm install --package-lock-only`, which can change other entries. `npm ci` accepts a `package-lock.json` with the old version, so CI won't catch a forgotten one. The release workflow does, and stops before it publishes anything. The tag is already on GitHub by then and can't be moved or reused, so the fix is a new patch release.
 {% endif %}{% if 'csharp' in languages %}- **C#:** change it in the project file. `packages.lock.json` needs no update for it.
 {% endif %}{% if 'powershell' in languages %}- **PowerShell:** change `ModuleVersion` in the module manifest. There's no lockfile.
 {% endif %}{% if 'python' in languages or 'typescript' in languages %}
@@ -116,7 +116,7 @@ Nothing is published: a tag here only marks a commit.
 {%- else -%}
 > **This repository:** describe the release workflow, `.github/workflows/release.yml`, once it exists, then delete this note.
 
-Pushing a tag that matches `v*` starts the release workflow. It checks out the tag, confirms that the tag and every package's version agree, runs every check once more, builds the packages, and publishes them. The release workflow is a separate file from `ci.yml`, because it's started by a tag rather than by a change.
+Pushing a tag that matches `v*` starts the release workflow. It checks out the tag, confirms that the tag and every package's version agree{% if 'python' in languages or 'typescript' in languages %}, in the manifest and in the lockfile that records it too{% elif not languages %}, in the manifest and in any lockfile that records it too{% endif %}, runs every check once more, builds the packages, and publishes them. The release workflow is a separate file from `ci.yml`, because it's started by a tag rather than by a change.
 
 **No stored passwords.** The workflow uses **trusted publishing** wherever the registry (the site that hands out the packages) supports it, as PyPI, npm, and NuGet do, so no token or password is stored in the repository or its settings:
 
