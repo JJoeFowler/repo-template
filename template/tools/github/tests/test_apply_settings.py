@@ -1427,6 +1427,163 @@ def test_a_fork_ruleset_that_somebody_can_bypass_is_refused(
     assert "must have no bypass_actors" in capsys.readouterr().err
 
 
+# Each way for a fork's file to protect less than it should: which ruleset, 0 for the
+# branch and 1 for the tags, the key to change in it, and the key's new value.
+@pytest.mark.parametrize(
+    ("index", "key", "value"),
+    [
+        pytest.param(0, "enforcement", "disabled", id="branch-off"),
+        pytest.param(1, "enforcement", "disabled", id="tags-off"),
+        pytest.param(0, "enforcement", "evaluate", id="only-evaluated"),
+        pytest.param(0, "rules", [{"type": "deletion"}], id="rule-missing"),
+        pytest.param(
+            0,
+            "conditions",
+            {"ref_name": {"include": ["refs/heads/other"], "exclude": []}},
+            id="another-branch",
+        ),
+        pytest.param(
+            1,
+            "conditions",
+            {"ref_name": {"include": ["refs/tags/other"], "exclude": []}},
+            id="other-tags",
+        ),
+        pytest.param(
+            0,
+            "conditions",
+            {
+                "ref_name": {
+                    "include": ["~DEFAULT_BRANCH"],
+                    "exclude": ["~DEFAULT_BRANCH"],
+                }
+            },
+            id="excluded-again",
+        ),
+    ],
+)
+def test_a_fork_ruleset_that_protects_less_is_refused(
+    index: int,
+    key: str,
+    value: settings.JsonValue,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A folder of a fork's own can't take its protection away.
+
+    A ruleset replaces the fork's own one of the same name. One that was switched off,
+    or pointed somewhere else, had only allowed rules, so it was accepted, and the run
+    reported success although the branch was no longer protected. The second review of
+    repo-template's pull request 11 found this (the rest of finding M3).
+    """
+    # Arrange: the fork's rulesets, with one thing changed.
+    rulesets = fork_rulesets()
+    rulesets[index][key] = value
+    write_fork_rulesets(tmp_path, rulesets)
+    github = fork_of_another_project()
+
+    # Act: use --apply, since a preview never writes and so would prove nothing.
+    code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: refused before GitHub was even read, with a message about a fork's
+    # rulesets.
+    assert code == 1
+    assert github.reads == []
+    assert github.writes == []
+    assert "rulesets.json: " in (message := capsys.readouterr().err)
+    assert "fork" in message
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_a_fork_file_without_one_of_the_rulesets_is_refused(
+    index: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Leaving a ruleset out must not look like a fork that is fully protected."""
+    # Arrange: the branch or the tag ruleset is missing.
+    rulesets = fork_rulesets()
+    target = rulesets.pop(index)["target"]
+    write_fork_rulesets(tmp_path, rulesets)
+    github = fork_of_another_project()
+
+    # Act: use --apply, since a preview never writes and so would prove nothing.
+    code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: refused before GitHub was even read, and the message names the kind.
+    assert code == 1
+    assert github.reads == []
+    assert github.writes == []
+    assert f"a fork needs a {target} ruleset" in capsys.readouterr().err
+
+
+def test_a_fork_can_protect_more_branches_and_tags(tmp_path: Path) -> None:
+    """A fork's own folder may cover more than the settings in the template do."""
+    # Arrange: all branches, and one more kind of tag.
+    rulesets = fork_rulesets()
+    rulesets[0]["conditions"] = {"ref_name": {"include": ["~ALL"], "exclude": []}}
+    rulesets[1]["conditions"] = {
+        "ref_name": {"include": ["refs/tags/v*", "refs/tags/release-*"], "exclude": []}
+    }
+    write_fork_rulesets(tmp_path, rulesets)
+    github = fork_of_another_project()
+
+    # Act: apply them.
+    code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: accepted, and written.
+    assert code == 0
+    assert github.writes
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", "another-name"),
+        ("default_branch", "scratch"),
+        ("archived", True),
+        ("private", False),
+        ("visibility", "public"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("for_fork", "settings_dir"),
+    [
+        pytest.param(False, SETTINGS_DIR, id="own-repository"),
+        pytest.param(True, FORK_SETTINGS_DIR, id="fork"),
+    ],
+)
+def test_settings_that_change_what_the_repository_is_are_refused(
+    field: str,
+    value: settings.JsonValue,
+    for_fork: bool,
+    settings_dir: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The script never renames the repository, or switches its default branch.
+
+    GitHub takes these fields along with the settings. After a new name, the next check
+    would stop the run halfway. After another default branch, the rulesets would
+    protect that one, and the run would report success. The second review of
+    repo-template's pull request 11 found the name (S3), and a check of that fix found
+    the others.
+    """
+    # Arrange: settings that are right, with one field added.
+    contents = json.loads((settings_dir / "repository.json").read_text("utf-8"))
+    contents["repository"][field] = value
+    (tmp_path / "repository.json").write_text(json.dumps(contents), encoding="utf-8")
+    shutil.copy(settings_dir / "rulesets.json", tmp_path)
+    github = fork_of_another_project() if for_fork else FakeGitHub()
+    options = ["--fork"] if for_fork else []
+
+    # Act: use --apply, since a preview never writes and so would prove nothing.
+    code = run(github, *options, "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: refused before GitHub was even read, for this field.
+    assert code == 1
+    assert github.reads == []
+    assert github.writes == []
+    assert f"{field!r} can't be changed with this file" in capsys.readouterr().err
+
+
 def test_a_missing_fork_setting_is_not_blamed_on_codeql(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
