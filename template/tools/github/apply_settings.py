@@ -8,6 +8,11 @@ With ``--fork`` it applies another folder's lighter settings to a fork instead. 
 has the original project's workflows, not this repository's, so nothing is asked of CI
 or CodeQL there.
 
+The repository is asked for by name, and a name can come to mean another repository. So
+the script remembers which one answered first, checks that before every write, and stops
+if it changed. A change in the moment between that check and the write can't be noticed,
+so don't rename, move, or detach a repository while this runs.
+
 Everything goes through ``gh api``, so the GitHub CLI's sign-in is used and no
 token is read or stored here.
 
@@ -75,16 +80,19 @@ IDENTIFYING_KEYS: Final = (
     ("actor_type", "actor_id"),
 )
 
-# Rules that wait for a result from CI, a scan, or a deployment. The script can make
-# sure that such a result exists only for this repository's own workflows. In a fork, a
-# rule like these could block every merge.
-RULES_THAT_NEED_WORKFLOWS: Final = (
-    "required_status_checks",
-    "code_scanning",
-    "code_quality",
-    "required_deployments",
-    "workflows",
-)
+# The rules a fork's ruleset may have, by its target. They stop work from being deleted
+# or overwritten, and never refuse a commit or a new tag from the original project, or
+# wait for a result that its workflows may not report. It's a list of what is allowed,
+# because GitHub keeps adding kinds of rules. "update" is only for tags: on a branch it
+# would refuse every push.
+FORK_RULES: Final = {
+    "branch": ("deletion", "non_fast_forward"),
+    "tag": ("deletion", "non_fast_forward", "update"),
+}
+
+# The key that holds the list of rulesets in a fork's rulesets.json. A repository's own
+# file is only the list, so neither file can be taken for the other.
+FORK_RULESETS_NAME: Final = "fork_rulesets"
 
 # Any value JSON can hold, which is all that the files and GitHub can give. Its real
 # shape is unknown until it has been checked.
@@ -155,6 +163,20 @@ class WantedSettings:
     code_scanning: JsonObject | None
     rulesets: list[Ruleset]
     for_fork: bool
+
+
+@dataclass(frozen=True)
+class RepositoryIdentity:
+    """What must stay the same about the repository during a run, besides its name.
+
+    Attributes:
+        number: GitHub's ID for it, which it keeps when it's renamed, and which another
+            repository that takes over its name doesn't get.
+        is_fork: Whether it's a fork, which decides the kind of settings it may get.
+    """
+
+    number: int
+    is_fork: bool
 
 
 @dataclass(frozen=True)
@@ -685,8 +707,10 @@ def _load_settings(settings_dir: Path, for_fork: bool) -> WantedSettings:
 
     Args:
         settings_dir: The folder holding ``repository.json`` and ``rulesets.json``.
-        for_fork: Whether the files are for a fork. They must then leave out CodeQL's
-            default setup, and every rule in ``RULES_THAT_NEED_WORKFLOWS``.
+        for_fork: Whether the files are for a fork. ``repository.json`` must then leave
+            out CodeQL's default setup, and ``rulesets.json`` must hold its list under
+            ``FORK_RULESETS_NAME``. Each file is checked by itself, so one file of each
+            kind is refused, whichever way they're mixed.
 
     Returns:
         What the two files ask for.
@@ -733,12 +757,7 @@ def _load_settings(settings_dir: Path, for_fork: bool) -> WantedSettings:
         message = "repository.json: security updates require Dependabot alerts."
         raise SettingsError(message)
 
-    if for_fork:
-        # Before the shapes are checked, or a rule that a fork can't have at all could
-        # be reported as one with a wrong value.
-        _check_fork_rules(rulesets)
-
-    parsed_rulesets = _parse_rulesets(rulesets)
+    parsed_rulesets = _parse_rulesets(rulesets, for_fork)
     return WantedSettings(
         repository=repository,
         switches=switches,
@@ -747,32 +766,6 @@ def _load_settings(settings_dir: Path, for_fork: bool) -> WantedSettings:
         rulesets=parsed_rulesets,
         for_fork=for_fork,
     )
-
-
-def _check_fork_rules(contents: JsonValue) -> None:
-    """Check that no ruleset for a fork waits for a workflow's result.
-
-    A ruleset that isn't active is refused too, because switching it on in the browser
-    later would block merging just the same.
-
-    Args:
-        contents: The fork's decoded rulesets.json. Its shape hasn't been checked, so
-            anything of another shape is skipped here, and reported by that check.
-
-    Raises:
-        SettingsError: One of them has a rule from ``RULES_THAT_NEED_WORKFLOWS``.
-    """
-    for ruleset in contents if isinstance(contents, list) else []:
-        rules = ruleset.get("rules") if isinstance(ruleset, dict) else None
-        for rule in rules if isinstance(rules, list) else []:
-            rule_type = rule.get("type") if isinstance(rule, dict) else None
-            if rule_type in RULES_THAT_NEED_WORKFLOWS:
-                message = (
-                    f"rulesets.json: the rule {rule_type!r} can't be used "
-                    "for a fork, because the script can't tell whether the fork's own "
-                    "workflows report that result."
-                )
-                raise SettingsError(message)
 
 
 def _check_managed_values(
@@ -831,19 +824,41 @@ def _check_managed_values(
         raise SettingsError(message)
 
 
-def _parse_rulesets(contents: JsonValue) -> list[Ruleset]:
+def _parse_rulesets(contents: JsonValue, for_fork: bool) -> list[Ruleset]:
     """Check everything in rulesets.json.
+
+    A fork's rulesets have the same names as a repository's own, so using them by
+    mistake would replace stronger rules without a warning. That's why the two kinds of
+    file have different shapes: a list for a repository's own, and an object with that
+    list under ``FORK_RULESETS_NAME`` for a fork.
 
     Args:
         contents: The decoded file.
+        for_fork: Whether it has to be a fork's file.
 
     Returns:
         The rulesets, in the file's order.
 
     Raises:
-        SettingsError: It isn't a list with at least one ruleset, a ruleset is invalid,
-            or two have the same name and target.
+        SettingsError: It's the other kind of file, it has no list with at least one
+            ruleset, a ruleset is invalid, or two have the same name and target.
     """
+    if for_fork:
+        if not isinstance(contents, dict) or set(contents) != {FORK_RULESETS_NAME}:
+            message = (
+                "rulesets.json: this isn't a fork's file, which has only a list of "
+                f"rulesets under {FORK_RULESETS_NAME!r}."
+            )
+            raise SettingsError(message)
+
+        contents = contents[FORK_RULESETS_NAME]
+    elif isinstance(contents, dict) and FORK_RULESETS_NAME in contents:
+        message = (
+            "rulesets.json: these rulesets are for a fork, and would replace stronger "
+            "ones here. They need --fork."
+        )
+        raise SettingsError(message)
+
     if not isinstance(contents, list) or not contents:
         message = "rulesets.json: expected a list of rulesets."
         raise SettingsError(message)
@@ -851,7 +866,7 @@ def _parse_rulesets(contents: JsonValue) -> list[Ruleset]:
     rulesets: list[Ruleset] = []
     keys: set[RulesetKey] = set()
     for item in contents:
-        ruleset = _parse_ruleset(item)
+        ruleset = _parse_ruleset(item, for_fork)
         if ruleset.key in keys:
             message = f"rulesets.json: duplicate ruleset {ruleset.key!r}."
             raise SettingsError(message)
@@ -862,7 +877,7 @@ def _parse_rulesets(contents: JsonValue) -> list[Ruleset]:
     return rulesets
 
 
-def _parse_ruleset(item: JsonValue) -> Ruleset:
+def _parse_ruleset(item: JsonValue, for_fork: bool) -> Ruleset:
     """Check one ruleset from rulesets.json.
 
     The rules' own contents are checked only where the script depends on them, and only
@@ -870,13 +885,15 @@ def _parse_ruleset(item: JsonValue) -> Ruleset:
 
     Args:
         item: One entry of the file's list.
+        for_fork: Whether it's for a fork, which may have only some rules.
 
     Returns:
         The ruleset.
 
     Raises:
         SettingsError: A part is missing or has the wrong shape, a list in it names the
-            same item twice, or an active rule isn't one the script supports.
+            same item twice, an active rule isn't one the script supports, or a fork
+            can't have the ruleset.
     """
     message = "rulesets.json: invalid ruleset structure."
     if not isinstance(item, dict):
@@ -899,9 +916,13 @@ def _parse_ruleset(item: JsonValue) -> Ruleset:
     ):
         raise SettingsError(message)
 
+    rule_types: list[str] = []
     for rule in rules:
-        if not isinstance(rule, dict) or not isinstance(rule.get("type"), str):
+        rule_type = rule.get("type") if isinstance(rule, dict) else None
+        if not isinstance(rule_type, str):
             raise SettingsError(message)
+
+        rule_types.append(rule_type)
 
     key = (name, target)
 
@@ -909,6 +930,11 @@ def _parse_ruleset(item: JsonValue) -> Ruleset:
     if differences(item, item, f"ruleset {key!r}"):
         message = f"rulesets.json: duplicate list identifiers in {key!r}."
         raise SettingsError(message)
+
+    # Before the rules' values are checked, or a rule that a fork can't have at all
+    # could be reported as one with a wrong value.
+    if for_fork:
+        _check_fork_ruleset(key, rule_types, has_bypass=bool(bypass_actors))
 
     scan_tools: list[str] = []
     for rule in rules:
@@ -922,6 +948,43 @@ def _parse_ruleset(item: JsonValue) -> Ruleset:
             _check_required_checks(rule)
 
     return Ruleset(name, target, item, requires_codeql="CodeQL" in scan_tools)
+
+
+def _check_fork_ruleset(
+    key: RulesetKey, rule_types: Sequence[str], has_bypass: bool
+) -> None:
+    """Check that a ruleset lets the original project's updates in, and binds everyone.
+
+    A ruleset that isn't active is checked too, because switching it on in the browser
+    later would have the same effect.
+
+    Args:
+        key: The ruleset's name and target; the target is ``branch`` or ``tag``.
+        rule_types: The type of each of its rules.
+        has_bypass: Whether it names anyone who may bypass its rules.
+
+    Raises:
+        SettingsError: It has a rule that isn't in ``FORK_RULES`` for its target, or it
+            lets somebody bypass its rules.
+    """
+    name, target = key
+    allowed_rules = FORK_RULES[target]
+    for rule_type in rule_types:
+        if rule_type not in allowed_rules:
+            message = (
+                f"rulesets.json: the rule {rule_type!r} can't be used in a fork's "
+                f"{target} ruleset {name!r}, because it could refuse the original "
+                "project's updates, or wait for a result that never comes. Allowed: "
+                f"{', '.join(allowed_rules)}."
+            )
+            raise SettingsError(message)
+
+    if has_bypass:
+        message = (
+            f"rulesets.json: the fork ruleset {name!r} must have no bypass_actors, "
+            "because its rules are for everyone."
+        )
+        raise SettingsError(message)
 
 
 def _scan_tool_names(rule: JsonObject, key: RulesetKey) -> list[str]:
@@ -1004,7 +1067,24 @@ def _repo_info(api: Api, repo: str) -> JsonObject:
         message = "--repo must be an explicit GitHub.com owner/name."
         raise SettingsError(message)
 
-    info = _as_object(api("GET", f"repos/{repo}", None), "the repository")
+    return _check_target(api("GET", f"repos/{repo}", None), repo)
+
+
+def _check_target(answer: JsonValue, repo: str) -> JsonObject:
+    """Check that an answer is about the named repository, and that it can be changed.
+
+    Args:
+        answer: What GitHub answered when asked for the repository.
+        repo: The repository, as ``owner/name``.
+
+    Returns:
+        The same answer.
+
+    Raises:
+        SettingsError: It's about another repository, such as one that was renamed, or
+            the sign-in has no admin rights.
+    """
+    info = _as_object(answer, "the repository")
     if str(info.get("full_name", "")).casefold() != repo.casefold():
         message = f"GitHub returned a different repository for {repo}; stop and verify."
         raise SettingsError(message)
@@ -1015,6 +1095,83 @@ def _repo_info(api: Api, repo: str) -> JsonObject:
         raise SettingsError(message)
 
     return info
+
+
+def _guard_target(api: Api, repo: str) -> Api:
+    """Make every write depend on the repository still being the one read at first.
+
+    Settings are planned for one repository, but each request finds it by name. Someone
+    could rename it, give its name to another one, or detach a fork while the script
+    runs, and the lighter settings for forks would then replace stronger ones.
+
+    So the repository is read again just before each write. Reads that the run makes of
+    it anyway are checked too, the last one included, so a run doesn't report success
+    about another repository. GitHub has no way to check and write in one step, so a
+    change between the two isn't noticed.
+
+    Args:
+        api: How to call GitHub.
+        repo: The repository, as ``owner/name``, which ``_repo_info`` has to check
+            before it's used in a write.
+
+    Returns:
+        A function to call GitHub with instead, for one run. Besides ``api``'s own
+        errors, it raises SettingsError, before writing, when the repository is no
+        longer the same one or the sign-in no longer has admin rights.
+    """
+    first_identity: RepositoryIdentity | None = None
+
+    def check_identity(info: JsonObject) -> None:
+        """Remember the first answer about the repository, and compare later ones.
+
+        Args:
+            info: GitHub's answer, whose name and admin rights have been checked.
+
+        Raises:
+            SettingsError: It's another repository, or it became a fork or stopped being
+                one.
+        """
+        # nonlocal, so that the first answer is still there at the next call.
+        nonlocal first_identity
+        source = "the repository"
+        identity = RepositoryIdentity(
+            _field(info, "id", int, source), _field(info, "fork", bool, source)
+        )
+        if first_identity is None:
+            first_identity = identity
+
+        if identity != first_identity:
+            message = (
+                f"{repo} is no longer the repository it was when this run started, or "
+                "it became a fork or stopped being one. Look at it on GitHub, then "
+                "preview again."
+            )
+            raise SettingsError(message)
+
+    def guarded_api(method: HttpMethod, path: str, body: JsonValue) -> JsonValue:
+        """Call GitHub, checking the repository before a write or in a read of it.
+
+        Args:
+            method: The HTTP method; anything but ``GET`` counts as a write.
+            path: The path below the API's root.
+            body: A value to send as JSON, or None.
+
+        Returns:
+            The answer from ``api``.
+
+        Raises:
+            SettingsError: The repository isn't the same any more, or the call failed.
+        """
+        if method != "GET":
+            check_identity(_repo_info(api, repo))
+
+        answer = api(method, path, body)
+        if method == "GET" and path == f"repos/{repo}":
+            check_identity(_check_target(answer, repo))
+
+        return answer
+
+    return guarded_api
 
 
 def _check_is_fork(api: Api, repo: str) -> None:
@@ -1446,7 +1603,9 @@ def main(argument_list: Sequence[str] | None = None, api: Api = gh_api) -> int:
             with status 0.
     """
     parser = argparse.ArgumentParser(
-        description="Apply the settings in .github/settings/."
+        description="Apply the settings in .github/settings/.",
+        # Otherwise "--f" would mean --fork, which has to be asked for in full.
+        allow_abbrev=False,
     )
     parser.add_argument("--repo", required=True, help="the repository, as owner/name")
     parser.add_argument("--apply", action="store_true", help="make the changes")
@@ -1495,20 +1654,24 @@ def main(argument_list: Sequence[str] | None = None, api: Api = gh_api) -> int:
 
         return api(method, path, body)
 
+    # Outside the function above, so a write that the guard stops isn't remembered as
+    # attempted.
+    guarded_api = _guard_target(tracked_api, arguments.repo)
+
     try:
         settings_dir = arguments.settings_dir or SETTINGS_DIR
         wanted = _load_settings(settings_dir, arguments.fork)
         if arguments.fork:
-            _check_is_fork(api, arguments.repo)
+            _check_is_fork(guarded_api, arguments.repo)
         elif arguments.apply:
-            check_ready(api, arguments.repo)
+            check_ready(guarded_api, arguments.repo)
         else:
-            _repo_info(api, arguments.repo)
+            _repo_info(guarded_api, arguments.repo)
 
-        live = _live_rulesets(api, arguments.repo, wanted.rulesets)
-        repository_changes = _repository_changes(api, arguments.repo, wanted)
+        live = _live_rulesets(guarded_api, arguments.repo, wanted.rulesets)
+        repository_changes = _repository_changes(guarded_api, arguments.repo, wanted)
         ruleset_changes = _ruleset_changes(
-            api, arguments.repo, wanted.rulesets, live.ids
+            guarded_api, arguments.repo, wanted.rulesets, live.ids
         )
         changes = repository_changes + ruleset_changes
         _report_unmanaged(
@@ -1526,7 +1689,7 @@ def main(argument_list: Sequence[str] | None = None, api: Api = gh_api) -> int:
             return 0
 
         remaining = apply(
-            tracked_api,
+            guarded_api,
             arguments.repo,
             wanted,
             repository_changes,

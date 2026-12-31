@@ -1,4 +1,4 @@
-"""Tests that the settings for forks can be applied, and let updates through.
+"""Tests that the settings for forks can be applied, and are the agreed ones.
 
 They're applied with the script that every repository gets, which has its own tests with
 a fixed copy of such settings. These tests look at the real files in ``fork-settings/``.
@@ -15,15 +15,6 @@ import pytest
 TEMPLATE_ROOT: Final = Path(__file__).resolve().parents[1]
 FORK_SETTINGS_DIR: Final = TEMPLATE_ROOT / "fork-settings"
 SCRIPT: Final = TEMPLATE_ROOT / "template" / "tools" / "github" / "apply_settings.py"
-
-# The rules a branch may have without refusing commits that come from the original
-# project: they stop a branch from being deleted or overwritten, and nothing else.
-# Requiring pull requests or a history without merge commits would refuse updates.
-RULES_THAT_LET_UPDATES_IN: Final = {"deletion", "non_fast_forward"}
-
-# The same for tags. "creation" isn't here: it would refuse every new version tag that
-# comes with an update.
-TAG_RULES_THAT_LET_UPDATES_IN: Final = {"deletion", "non_fast_forward", "update"}
 
 
 def test_the_script_accepts_the_fork_settings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,41 +37,86 @@ def test_the_script_accepts_the_fork_settings(monkeypatch: pytest.MonkeyPatch) -
     assert wanted.rulesets
 
 
-@pytest.mark.parametrize(
-    ("target", "protected", "allowed_rules"),
-    [
-        pytest.param(
-            "branch", "~DEFAULT_BRANCH", RULES_THAT_LET_UPDATES_IN, id="branch"
-        ),
-        pytest.param("tag", "refs/tags/v*", TAG_RULES_THAT_LET_UPDATES_IN, id="tag"),
-    ],
-)
-def test_the_rules_protect_and_let_the_original_projects_updates_in(
-    target: str, protected: str, allowed_rules: set[str]
-) -> None:
-    """A fork can always be updated from the project it was forked from.
+def test_the_rulesets_are_exactly_the_agreed_ones() -> None:
+    """Nobody weakens a fork's protection, or blocks its updates, without noticing.
 
-    That's why its settings are lighter. A stricter rule could be added without noticing
-    what it does, and would show only at the next update, when GitHub refuses it.
+    The script accepts many files that would be wrong here: one that lets administrators
+    bypass the rules, that leaves out a rule, or that renames a ruleset, which would
+    leave the old one in place on every fork that has it. So the whole file is compared,
+    and a change to the policy has to be made here as well, where a reviewer sees it.
 
     The default branch is protected under whatever name it has, because many projects
-    don't call it main.
-
-    Args:
-        target: What the ruleset is for, a branch or a tag.
-        protected: The condition that says which ones it protects.
-        allowed_rules: The types of rule that don't refuse an update.
+    don't call it main. There is no "creation" rule for tags: it would refuse every new
+    version tag that comes with an update.
     """
-    # Arrange: the real rulesets.
+    # Arrange: the agreed rulesets, written out here and not read from anywhere, so they
+    # can't change along with the file.
+    agreed_rulesets = [
+        {
+            "name": "main",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}],
+        },
+        {
+            "name": "Release Tags",
+            "target": "tag",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+            "rules": [
+                {"type": "deletion"},
+                {"type": "non_fast_forward"},
+                {"type": "update"},
+            ],
+        },
+    ]
+
+    # Act: read the real file, because the script's own tests use a fixed copy and can't
+    # notice a change to this one.
     text = (FORK_SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
-    rulesets = json.loads(text)
+    contents = json.loads(text)
 
-    # Act: find the one for this target, and the type of each of its rules.
-    (ruleset,) = [each for each in rulesets if each["target"] == target]
-    rule_types = {rule["type"] for rule in ruleset["rules"]}
+    # Assert: equal in every value, so an extra rule or bypass fails as well as a
+    # missing one.
+    assert contents == {"fork_rulesets": agreed_rulesets}
 
-    # Assert: it's switched on, for the right branch or tags, against both deleting and
-    # overwriting, and none of its rules is of a kind that refuses updates.
-    assert ruleset["enforcement"] == "active"
-    assert ruleset["conditions"]["ref_name"] == {"include": [protected], "exclude": []}
-    assert {"deletion", "non_fast_forward"} <= rule_types <= allowed_rules
+
+def test_the_repository_settings_are_exactly_the_agreed_ones() -> None:
+    """No setting for forks changes value without a reviewer seeing it.
+
+    The script only checks that each value is a possible one. It would accept a file
+    that stopped refusing pushes with a password in them, gave workflows a token that
+    can write, or deleted merged branches, which are the backup.
+    """
+    # Arrange: the agreed values, written out for the same reason as the rulesets above.
+    # There is no key for CodeQL's default setup, because a fork's is left as it is.
+    agreed_settings = {
+        "repository": {
+            "allow_merge_commit": False,
+            "allow_squash_merge": True,
+            "allow_rebase_merge": True,
+            "allow_auto_merge": False,
+            "delete_branch_on_merge": False,
+            "security_and_analysis": {
+                "secret_scanning": {"status": "enabled"},
+                "secret_scanning_push_protection": {"status": "enabled"},
+            },
+        },
+        "vulnerability_alerts": True,
+        "automated_security_fixes": False,
+        "private_vulnerability_reporting": False,
+        "workflow_permissions": {
+            "default_workflow_permissions": "read",
+            "can_approve_pull_request_reviews": False,
+        },
+    }
+
+    # Act: read the real file, which is the one that people apply.
+    text = (FORK_SETTINGS_DIR / "repository.json").read_text(encoding="utf-8")
+    contents = json.loads(text)
+
+    # Assert: equal in every value, with no setting missing and none added.
+    assert contents == agreed_settings

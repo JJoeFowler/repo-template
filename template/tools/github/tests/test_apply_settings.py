@@ -117,6 +117,7 @@ class FakeGitHub:
     what the script did.
 
     Attributes:
+        repository_id, full_name: GitHub's number for it, and the name it answers with.
         fork, admin, default_branch: Whether it's a fork, whether the person has admin
             rights, and the default branch's name.
         head: The commit that main is at.
@@ -145,6 +146,8 @@ class FakeGitHub:
 
     def __init__(self) -> None:
         """Start as GitHub leaves a new repository: nothing protected."""
+        self.repository_id = 1001
+        self.full_name = REPO
         self.fork = False
         self.admin = True
         self.check_conclusion = "success"
@@ -250,9 +253,10 @@ class FakeGitHub:
         if not rest:
             permissions: JsonObject = {"admin": self.admin}
             info: JsonObject = {
+                "id": self.repository_id,
                 "fork": self.fork,
                 "default_branch": self.default_branch,
-                "full_name": REPO,
+                "full_name": self.full_name,
                 "permissions": permissions,
             }
             return info | self.repository
@@ -1195,6 +1199,140 @@ def test_fork_needs_a_folder_with_its_settings() -> None:
     assert github.writes == []
 
 
+def test_a_shortened_fork_option_is_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Asking for the lighter settings takes the whole option, never a part of it.
+
+    Python's argument reader accepts any clear beginning of an option unless it's told
+    not to, so a stray ``--f`` would have chosen the settings that protect less.
+    """
+    # Arrange: a fork, where the same command with the whole option would be accepted.
+    github = fork_of_another_project()
+
+    # Act: use the shortest beginning, which no other option shares, because that's the
+    # one Python would have completed.
+    with pytest.raises(SystemExit) as stopped:
+        run(github, "--f", "--settings-dir", str(FORK_SETTINGS_DIR), "--apply")
+
+    # Assert: the status for a wrong command, before GitHub was even read. The message
+    # names the option, which rules out a refusal for another reason.
+    assert stopped.value.code == 2
+    assert github.reads == []
+    assert github.writes == []
+    assert "unrecognized arguments: --f" in capsys.readouterr().err
+
+
+# Four ways the name can stop meaning the repository that was checked: another one took
+# it over, this one was renamed and GitHub sends requests on, it stopped (or started)
+# being a fork, or the person lost admin rights.
+@pytest.mark.parametrize(
+    ("attribute", "message"),
+    [
+        pytest.param("repository_id", "no longer the repository", id="name-reused"),
+        pytest.param("full_name", "different repository", id="renamed"),
+        pytest.param("fork", "no longer the repository", id="fork-changed"),
+        pytest.param("admin", "no admin rights", id="admin-lost"),
+    ],
+)
+@pytest.mark.parametrize(
+    "moment",
+    [
+        pytest.param("planning", id="while-planning"),
+        pytest.param("writing", id="after-one-write"),
+        pytest.param("verifying", id="after-the-last-write"),
+    ],
+)
+@pytest.mark.parametrize(
+    "for_fork",
+    [pytest.param(False, id="own-repository"), pytest.param(True, id="fork")],
+)
+def test_a_repository_that_changes_during_the_run_gets_no_more_writes(
+    for_fork: bool,
+    moment: str,
+    attribute: str,
+    message: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Settings planned for one repository are never written to another.
+
+    Every request finds the repository by name, and the script used to check only once
+    which one that was. The review of repo-template's pull request 11 (finding M1)
+    pointed out that a fork's lighter rules could then replace the stronger ones of a
+    repository that took over the name, and the run would report success.
+    """
+    # Arrange: a repository that would be accepted, and how many writes a whole run
+    # makes, counted on a second one, so that the last write can be recognized.
+    if for_fork:
+        github, unchanged_github = fork_of_another_project(), fork_of_another_project()
+        options = ["--apply", "--fork", "--settings-dir", str(FORK_SETTINGS_DIR)]
+    else:
+        github, unchanged_github = FakeGitHub(), FakeGitHub()
+        options = ["--apply"]
+
+    assert run(unchanged_github, *options) == 0
+    writes_before_change = {
+        "planning": 0,
+        "writing": 1,
+        "verifying": len(unchanged_github.writes),
+    }[moment]
+    changed_value = {
+        "repository_id": 2002,
+        "full_name": "owner/new-name",
+        "fork": not for_fork,
+        "admin": False,
+    }[attribute]
+
+    def changing_api(
+        method: str, path: str, body: settings.JsonValue = None
+    ) -> settings.JsonValue:
+        """Change the repository right after the call that reaches the chosen moment.
+
+        For planning that's the very first read, which must still get the old answer.
+        """
+        answer = github(method, path, body)
+        if len(github.writes) == writes_before_change:
+            setattr(github, attribute, changed_value)
+
+        return answer
+
+    # Act: apply, because writing to the wrong repository is the danger.
+    code = settings.main(["--repo", REPO, *options], api=changing_api)
+
+    # Assert: the run failed for this reason, without a single write after the change.
+    # The last moment has no write left to stop: there, the failure shows that the run
+    # doesn't report success about another repository.
+    assert code == 1
+    assert len(github.writes) == writes_before_change
+    error = capsys.readouterr().err
+    assert message in error
+    assert ("Nothing was changed" in error) == (writes_before_change == 0)
+
+
+def write_fork_rulesets(folder: Path, rulesets: list[JsonObject]) -> None:
+    """Write a folder of settings for a fork, with these rulesets.
+
+    Args:
+        folder: The folder to fill. Its ``repository.json`` is the fixed copy's.
+        rulesets: The rulesets to put in its ``rulesets.json``.
+    """
+    contents = json.dumps({"fork_rulesets": rulesets})
+    (folder / "rulesets.json").write_text(contents, encoding="utf-8")
+    shutil.copy(FORK_SETTINGS_DIR / "repository.json", folder)
+
+
+def fork_rulesets() -> list[JsonObject]:
+    """Read the rulesets of the fixed settings for forks, for a test to change.
+
+    Returns:
+        The decoded list, read anew on every call. The branch ruleset is first and the
+        tag ruleset second.
+    """
+    text = (FORK_SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
+    rulesets: list[JsonObject] = json.loads(text)["fork_rulesets"]
+    return rulesets
+
+
 @pytest.mark.parametrize(
     "enforcement",
     [
@@ -1202,46 +1340,91 @@ def test_fork_needs_a_folder_with_its_settings() -> None:
         pytest.param("disabled", id="disabled"),
     ],
 )
+# Rules that wait for a result, rules that refuse updates, and one that GitHub doesn't
+# have, which stands for those it adds later. "update" is refused only for a branch,
+# where it would refuse every push; the settings for forks have it for tags.
 @pytest.mark.parametrize(
-    "rule_type",
+    ("target", "rule_type"),
     [
-        pytest.param("required_status_checks", id="ci"),
-        pytest.param("code_scanning", id="scan"),
-        pytest.param("code_quality", id="quality"),
-        pytest.param("required_deployments", id="deployment"),
-        pytest.param("workflows", id="workflow"),
+        pytest.param("branch", "required_status_checks", id="ci"),
+        pytest.param("branch", "code_scanning", id="scan"),
+        pytest.param("branch", "workflows", id="workflow"),
+        pytest.param("branch", "merge_queue", id="merge-queue"),
+        pytest.param("branch", "pull_request", id="pull-request"),
+        pytest.param("branch", "required_linear_history", id="linear-history"),
+        pytest.param("branch", "update", id="branch-update"),
+        pytest.param("branch", "added_by_github_later", id="unknown-rule"),
+        pytest.param("tag", "creation", id="tag-creation"),
+        pytest.param("tag", "required_signatures", id="tag-signatures"),
     ],
 )
-def test_a_fork_rule_that_waits_for_a_result_is_refused(
+def test_a_fork_rule_that_could_refuse_updates_is_refused(
+    target: str,
     rule_type: str,
     enforcement: str,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Merging in a fork never waits for a result that may not come.
+    """A fork can always take in the original project's updates.
 
-    The script makes sure that such a result exists before main requires it, but only
-    for this repository's own workflows. A rule that's switched off counts too, because
-    it would block merging as soon as somebody switched it on. The message says that a
-    fork can't have the rule, whatever else is wrong with it: being told to correct one
-    of its values would only lead to the next refusal.
+    GitHub would accept each of these rules, and the script would report success. The
+    mistake would show only at the next update, when GitHub refused the push, or in a
+    pull request that waited for a result that never comes. The review of
+    repo-template's pull request 11 (finding M3) found that only five kinds of rules
+    were refused, so the rest got through.
+
+    A rule that's switched off counts too, because it would do the same as soon as
+    somebody switched it on. The message says that a fork can't have the rule, whatever
+    else is wrong with it: being told to correct one of its values would only lead to
+    the next refusal.
     """
-    # Arrange: a rule of this type, without the values it needs, in a fork's ruleset.
-    text = (FORK_SETTINGS_DIR / "rulesets.json").read_text(encoding="utf-8")
-    rulesets: list[JsonObject] = json.loads(text)
-    rulesets[0]["enforcement"] = enforcement
-    json_list(rulesets[0]["rules"]).append({"type": rule_type})
-    (tmp_path / "rulesets.json").write_text(json.dumps(rulesets), encoding="utf-8")
-    shutil.copy(FORK_SETTINGS_DIR / "repository.json", tmp_path)
+    # Arrange: a rule of this type, without the values it needs, added to the fork's
+    # ruleset for this target.
+    rulesets = fork_rulesets()
+    ruleset = next(each for each in rulesets if each["target"] == target)
+    ruleset["enforcement"] = enforcement
+    json_list(ruleset["rules"]).append({"type": rule_type})
+    write_fork_rulesets(tmp_path, rulesets)
     github = fork_of_another_project()
 
     # Act: use --apply, since a preview never writes and so would prove nothing.
     code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
 
-    # Assert: refused with nothing written, for the right reason.
+    # Assert: refused before GitHub was even read, and the message names this rule and
+    # the kind of ruleset, so a refusal for another reason wouldn't count.
     assert code == 1
+    assert github.reads == []
     assert github.writes == []
-    assert f"the rule {rule_type!r} can't be used for a fork" in capsys.readouterr().err
+    message = f"the rule {rule_type!r} can't be used in a fork's {target} ruleset"
+    assert message in capsys.readouterr().err
+
+
+def test_a_fork_ruleset_that_somebody_can_bypass_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A fork's rules hold for its administrators too.
+
+    They're there against one's own mistaken command, and the person who works in a fork
+    is usually its administrator. A bypass for that role would leave the rules in place
+    and protect nothing.
+    """
+    # Arrange: the fork's rulesets, with the bypass that the full settings give an
+    # administrator for creating tags, since that's the one likely to be copied.
+    rulesets = fork_rulesets()
+    rulesets[0]["bypass_actors"] = [
+        {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+    ]
+    write_fork_rulesets(tmp_path, rulesets)
+    github = fork_of_another_project()
+
+    # Act: use --apply, since a preview never writes and so would prove nothing.
+    code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: refused before GitHub was even read, for this reason.
+    assert code == 1
+    assert github.reads == []
+    assert github.writes == []
+    assert "must have no bypass_actors" in capsys.readouterr().err
 
 
 def test_a_missing_fork_setting_is_not_blamed_on_codeql(
@@ -1300,6 +1483,118 @@ def test_one_kind_of_settings_is_refused_as_the_other(
     assert code == 1
     assert github.writes == []
     assert "repository.json: expected settings objects" in capsys.readouterr().err
+
+
+# Each way of taking one file from each kind of settings. Two of them are stopped by
+# repository.json and two by rulesets.json, so each file has to be recognized alone.
+@pytest.mark.parametrize(
+    ("repository_dir", "rulesets_dir", "options", "file_name"),
+    [
+        pytest.param(
+            SETTINGS_DIR,
+            FORK_SETTINGS_DIR,
+            (),
+            "rulesets.json",
+            id="fork-rulesets-in-full-settings",
+        ),
+        pytest.param(
+            FORK_SETTINGS_DIR,
+            SETTINGS_DIR,
+            (),
+            "repository.json",
+            id="fork-repository-in-full-settings",
+        ),
+        pytest.param(
+            FORK_SETTINGS_DIR,
+            SETTINGS_DIR,
+            ("--fork",),
+            "rulesets.json",
+            id="full-rulesets-in-fork-settings",
+        ),
+        pytest.param(
+            SETTINGS_DIR,
+            FORK_SETTINGS_DIR,
+            ("--fork",),
+            "repository.json",
+            id="full-repository-in-fork-settings",
+        ),
+    ],
+)
+def test_one_file_of_each_kind_is_refused_before_github_is_read(
+    repository_dir: Path,
+    rulesets_dir: Path,
+    options: tuple[str, ...],
+    file_name: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Copying one wrong file can't take away a repository's protection.
+
+    The review of repo-template's pull request 11 (finding M2) found that a fork's
+    rulesets.json beside a repository's own repository.json was accepted. It would have
+    replaced the main ruleset, and pull requests and CI would no longer be required.
+    """
+    # Arrange: a mixed folder, and a repository of the kind the command asks for. The
+    # rules that wait for a result are taken out of the full rulesets, so that only the
+    # kind of file is left to stop them.
+    shutil.copy(repository_dir / "repository.json", tmp_path)
+    shutil.copy(rulesets_dir / "rulesets.json", tmp_path)
+    if rulesets_dir == SETTINGS_DIR:
+        rulesets = wanted_rulesets()
+        rulesets[0]["rules"] = [{"type": "deletion"}, {"type": "non_fast_forward"}]
+        text = json.dumps(rulesets[:2])
+        (tmp_path / "rulesets.json").write_text(text, encoding="utf-8")
+
+    github = fork_of_another_project() if options else FakeGitHub()
+    if not options:
+        assert run(github, "--apply") == 0
+        github.reads.clear()
+        github.writes.clear()
+
+    # Act: apply, and accept the rulesets that the files don't name, because the refusal
+    # for those would otherwise hide that the files themselves were accepted.
+    code = run(
+        github,
+        *options,
+        "--settings-dir",
+        str(tmp_path),
+        "--apply",
+        "--allow-unmanaged-rulesets",
+    )
+
+    # Assert: refused before GitHub was even read, and the message names the file that
+    # doesn't belong.
+    assert code == 1
+    assert github.reads == []
+    assert github.writes == []
+    assert f"Stopped: {file_name}:" in capsys.readouterr().err
+
+
+def test_a_repositorys_own_rules_can_still_be_changed(tmp_path: Path) -> None:
+    """A repository may choose fewer rules for itself, in the file it already has.
+
+    Its settings files are its own to change, and those that exist say nothing about
+    their kind. Telling the two kinds apart by how strict their rules are would refuse a
+    choice made on purpose.
+    """
+    # Arrange: the full settings, with main reduced to the two rules that a fork has.
+    # It's the hardest case, since only the shape of the file tells them apart.
+    rulesets = wanted_rulesets()
+    rulesets[0]["rules"] = [{"type": "deletion"}, {"type": "non_fast_forward"}]
+    text = json.dumps(rulesets)
+    (tmp_path / "rulesets.json").write_text(text, encoding="utf-8")
+    shutil.copy(SETTINGS_DIR / "repository.json", tmp_path)
+    github = FakeGitHub()
+
+    # Act: apply them without --fork, as such a repository does.
+    code = run(github, "--settings-dir", str(tmp_path), "--apply")
+
+    # Assert: accepted, and main has exactly the rules that were chosen.
+    assert code == 0
+    main_ruleset = next(
+        ruleset for ruleset in github.rulesets.values() if ruleset["name"] == "main"
+    )
+    assert main_ruleset["rules"] == rulesets[0]["rules"]
 
 
 def test_the_required_check_is_the_one_the_workflow_reports() -> None:
@@ -2382,7 +2677,12 @@ def test_incomplete_check_run_response_refuses_apply() -> None:
         ),
         pytest.param(
             "",
-            {"full_name": REPO, "permissions": {"admin": True}, "fork": "no"},
+            {
+                "id": 1001,
+                "full_name": REPO,
+                "permissions": {"admin": True},
+                "fork": "no",
+            },
             "the repository: no valid 'fork'",
             id="yes-or-no",
         ),
