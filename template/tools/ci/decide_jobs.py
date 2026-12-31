@@ -53,7 +53,7 @@ What a complete project needs:
 **Which jobs run.** A language's job runs when its project exists and the change touches
 a file in its own folder or a shared file: any file outside the language folders that
 isn't Markdown. Shared files run every language, because the script can't know which
-one reads them. This relies on one rule of the layout, stated in CONTRIBUTING.md: a
+one reads them. This relies on one rule of the layout, stated in CONTRIBUTING_AI.md: a
 project never reads another language's folder, and never reads Markdown outside its own
 folder. When the changed files can't be listed (a manual run, or no base), every
 language with a project runs.
@@ -414,7 +414,7 @@ def transition_errors(
     errors: list[str] = []
     migration = (
         "That's a migration to plan with the maintainer, not an ordinary update "
-        "(see CONTRIBUTING.md, Adding a language)."
+        "(see docs/maintaining/repository.md, Adding a language)."
     )
     removed_languages = [
         language
@@ -586,7 +586,8 @@ def decide(
                     f"{language}/ holds files, but {language} isn't one of this "
                     f"repository's languages in {ANSWERS_FILE}, so nothing checks "
                     "them. Languages can only be added: run copier update with "
-                    f"{language} included (see CONTRIBUTING.md, Adding a language)."
+                    f"{language} included (see docs/maintaining/repository.md, "
+                    "Adding a language)."
                 )
 
             continue

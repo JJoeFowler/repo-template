@@ -1,8 +1,12 @@
-# Approval and privacy
+# Approval and privacy (for maintainers only)
+
+> [!CAUTION]
+>
+> **FOR MAINTAINERS ONLY.** That means the maintainer and the AI assistants working for him. If you're contributing, you don't need this page, and you don't have to ask before you commit or push in your own fork.
 
 Nothing changes in this repository's branches, tags, or releases without the maintainer's explicit approval. This page says what needs approval, how to ask for it, and what to check before anything becomes public.
 
-**Who needs this page.** It's for whoever acts in the repository itself on the maintainer's behalf, which in practice usually means an AI assistant he has delegated work to: it asks first, every time. Such assistants also follow [AGENTS_MAINTAINER.md](../../AGENTS_MAINTAINER.md).
+An assistant the maintainer has given work to asks first, every time. Such assistants also follow [AGENTS_MAINTAINER.md](../../AGENTS_MAINTAINER.md).
 
 **Outside contributors don't need to ask first.** They, and the AI assistants they use, commit and push freely in their own forks and open pull requests. Nothing they propose is merged until the maintainer has reviewed and approved it, and the repository's protection rules enforce the rest.
 

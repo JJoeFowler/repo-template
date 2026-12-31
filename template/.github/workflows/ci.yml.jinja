@@ -135,7 +135,7 @@ jobs:
         # uv supplies the Python versions and the tools' locked environment.
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      # One script runs all three checks, the same one CONTRIBUTING.md gives for local
+      # One script runs all three checks, the same one CONTRIBUTING_AI.md gives for local
       # use: unwrap-markdown's --check and the trailing-whitespace check on every
       # tracked Markdown file not listed in .unwrapignore, and the link check on every
       # tracked Markdown file. It changes nothing, and its log names every problem and
@@ -324,7 +324,7 @@ jobs:
           persist-credentials: false
 
       # One script installs the pinned PSScriptAnalyzer and Pester, lints, and tests;
-      # CONTRIBUTING.md gives the same script for local use, so both always agree. It
+      # CONTRIBUTING_AI.md gives the same script for local use, so both always agree. It
       # fails on any analyzer diagnostic, whatever its severity, on any failed test,
       # and on a run that finds no tests.
       - name: Lint and test

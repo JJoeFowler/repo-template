@@ -15,7 +15,7 @@ The files every generated repository gets are under `template/`; the rest of thi
 3. Add a line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased", saying what a repository gets when it updates.
 4. Open a pull request into `main`, saying what changed, why, and what you ran.
 
-The rules for writing, testing, and commit messages are the ones every generated repository follows: read the rendered versions in any repository made from the template, or their sources in `template/`, such as [the commit message guide](template/COMMIT_MESSAGE_GUIDE.md.jinja). Required checks use only free tools, so nothing needs a paid license or an account.
+The rules for writing, testing, and commit messages are the ones every generated repository follows: read the rendered versions in any repository made from the template, or their sources in `template/`, such as the commit message guides for [people](template/COMMIT_MESSAGE_GUIDE.md.jinja) and for [AI assistants](template/COMMIT_MESSAGE_GUIDE_AI.md.jinja). Required checks use only free tools, so nothing needs a paid license or an account.
 
 ## Code of conduct
 

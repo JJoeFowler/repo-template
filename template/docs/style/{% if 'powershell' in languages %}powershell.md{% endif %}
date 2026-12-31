@@ -32,7 +32,7 @@ The file has two parts. [The baseline](#the-baseline) is the conventions any Pow
 ### Tools
 
 - **[PSScriptAnalyzer](https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/overview)** lints every script and module, with its settings in `PSScriptAnalyzerSettings.psd1`.
-- **[Pester](https://pester.dev/) 5** runs the tests. It's a development-only tool, so its Apache 2.0 license meets the [license rules](../../CONTRIBUTING.md#licenses).
+- **[Pester](https://pester.dev/) 5** runs the tests. It's a development-only tool, so its Apache 2.0 license meets the [license rules](../../CONTRIBUTING_AI.md#licenses).
 
 ### Formatting
 

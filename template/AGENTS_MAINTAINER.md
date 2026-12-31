@@ -1,6 +1,10 @@
-# AGENTS_MAINTAINER.md
+# AGENTS_MAINTAINER.md (for maintainers only)
 
-This file is only for AI assistants working on behalf of the maintainer, Joe Fowler ([@JJoeFowler](https://github.com/JJoeFowler)); if you're working for anyone else, you can skip it. It adds the maintainer's own way of working on top of [AGENTS.md](AGENTS.md), which still applies in full.
+> [!CAUTION]
+>
+> **FOR MAINTAINERS ONLY.** This file is for AI assistants working on behalf of the maintainer. If you're working for anyone else, skip it.
+
+This file is only for AI assistants working on behalf of the maintainer, Joe Fowler ([@JJoeFowler](https://github.com/JJoeFowler)). It adds the maintainer's own way of working on top of [AGENTS.md](AGENTS.md), which still applies in full.
 
 ## Plan first
 
@@ -30,7 +34,7 @@ Get the maintainer's explicit approval before each commit, push, pull request (o
 
 ## Reviewing a pull request
 
-When the maintainer asks you to review a pull request, or to check one before he merges it, go through this checklist and report each item as met, not met, or not applicable, with the evidence. It's the maintainer's own merge review, kept here rather than in the pull request templates so contributors don't have to read it. Use the pull request's actual base and head SHAs from GitHub, as the [commit message guide](COMMIT_MESSAGE_GUIDE.md#gather-the-evidence-for-a-pull-request) describes, not your current checkout.
+When the maintainer asks you to review a pull request, or to check one before he merges it, go through this checklist and report each item as met, not met, or not applicable, with the evidence. It's the maintainer's own merge review, kept here rather than in the pull request templates so contributors don't have to read it. Use the pull request's actual base and head SHAs from GitHub, as the [commit message guide](COMMIT_MESSAGE_GUIDE_AI.md#gather-the-evidence-for-a-pull-request) describes, not your current checkout.
 
 - [ ] The repository, pull request number, actual base and head branches and SHAs, combined tree, and merge method match the approved change.
 - [ ] The description matches the actual diff and commits.
