@@ -1528,9 +1528,21 @@ def test_a_fork_can_protect_more_branches_and_tags(tmp_path: Path) -> None:
     # Act: apply them.
     code = run(github, "--fork", "--settings-dir", str(tmp_path), "--apply")
 
-    # Assert: accepted, and written.
+    # Assert: accepted, and GitHub has every branch and both kinds of tags. A run that
+    # wrote only the template's own patterns would protect less than the file says.
     assert code == 0
-    assert github.writes
+    conditions = {
+        item["target"]: item["conditions"] for item in github.rulesets.values()
+    }
+    assert conditions == {
+        "branch": {"ref_name": {"include": ["~ALL"], "exclude": []}},
+        "tag": {
+            "ref_name": {
+                "include": ["refs/tags/v*", "refs/tags/release-*"],
+                "exclude": [],
+            }
+        },
+    }
 
 
 @pytest.mark.parametrize(
